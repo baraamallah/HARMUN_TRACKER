@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { Bell, X, Trash2, Clock, AlertTriangle, Info, Shield } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -13,24 +14,23 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/use-auth';
+import { useDeviceAlerts } from '@/hooks/use-device-alerts';
 import { logUserAction } from '@/lib/logging';
 import type { RestroomAlert } from '@/hooks/use-restroom-alerts';
 import type { UserRole, NotificationPreferences } from '@/types';
 
-interface SystemNotification {
+export interface SystemNotification {
   id: string;
-  type: 'info' | 'warning' | 'error' | 'security';
+  type: 'info' | 'warning' | 'error' | 'security' | 'activity';
   title: string;
   message: string;
   timestamp: Date;
-  userId?: string;
-  metadata?: Record<string, any>;
 }
 
 interface NotificationCenterProps {
   alerts: RestroomAlert[];
   systemNotifications?: SystemNotification[];
-  onMarkBack: (participantId: string) => void;
+  onMarkBack: (participantId: string) => Promise<boolean>;
   userRole?: UserRole;
   permissions?: {
     canReceiveNotifications?: boolean;
@@ -63,11 +63,13 @@ export function NotificationCenter({
   permissions,
   notificationPreferences 
 }: NotificationCenterProps) {
-  const { userAppRole, permissions: authPermissions } = useAuth();
+  const { userAppRole, permissions: authPermissions, loggedInUser } = useAuth();
   const [dismissed, setDismissed] = React.useState<Set<string>>(new Set());
   const [systemDismissed, setSystemDismissed] = React.useState<Set<string>>(new Set());
   const [isOpen, setIsOpen] = React.useState(false);
   const [activeTab, setActiveTab] = React.useState('restroom');
+  const [markingBack, setMarkingBack] = React.useState<string | null>(null);
+  const alertKey = (alert: RestroomAlert) => `${alert.participantId}:${alert.startTime.getTime()}`;
 
   // Use auth context if props are not provided
   const effectiveRole = userRole || userAppRole;
@@ -84,7 +86,7 @@ export function NotificationCenter({
   // Filter notifications based on user preferences
   const visibleAlerts = React.useMemo(() => {
     if (!canAccessNotifications) return [];
-    const filtered = alerts.filter(a => !dismissed.has(a.participantId));
+    const filtered = alerts.filter(a => !dismissed.has(alertKey(a)));
     if (notificationPreferences?.restroomAlerts === false) return [];
     return filtered;
   }, [alerts, dismissed, canAccessNotifications, notificationPreferences]);
@@ -94,7 +96,8 @@ export function NotificationCenter({
     return systemNotifications.filter(n => {
       if (systemDismissed.has(n.id)) return false;
       if (notificationPreferences) {
-        if (n.type === 'info' && !notificationPreferences.systemNotifications) return false;
+        if ((n.type === 'info' || n.type === 'warning') && !notificationPreferences.systemNotifications) return false;
+        if (n.type === 'activity' && !notificationPreferences.userActivityAlerts) return false;
         if (n.type === 'error' && !notificationPreferences.errorNotifications) return false;
         if (n.type === 'security' && !notificationPreferences.securityAlerts) return false;
       }
@@ -104,6 +107,21 @@ export function NotificationCenter({
 
   const totalCount = visibleAlerts.length + visibleSystemNotifications.length;
   const urgentCount = visibleSystemNotifications.filter(n => n.type === 'error' || n.type === 'security').length;
+  const notices = [
+    ...visibleSystemNotifications.map(item => ({
+      key: 'system:' + item.id, title: 'HARMUN system alert',
+      desktopBody: 'Open the workspace to review a system alert.', description: item.title,
+    })),
+    ...visibleAlerts.map(alert => ({
+      key: 'restroom:' + alertKey(alert), title: 'Restroom break exceeded the limit',
+      desktopBody: 'Open the workspace to review attendance.', description: `${alert.participantName} · ${alert.elapsedLabel}`,
+    })),
+  ];
+  const device = useDeviceAlerts(loggedInUser?.id ?? '', notices, canAccessNotifications);
+
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('notifications') === '1') setIsOpen(true);
+  }, []);
 
   const handleDismiss = React.useCallback(async (id: string, type: 'restroom' | 'system' = 'restroom') => {
     if (type === 'restroom') {
@@ -117,7 +135,7 @@ export function NotificationCenter({
 
   const handleClearAll = React.useCallback(async (type: 'restroom' | 'system' | 'all' = 'all') => {
     if (type === 'restroom' || type === 'all') {
-      setDismissed(new Set(alerts.map(a => a.participantId)));
+      setDismissed(new Set(alerts.map(alertKey)));
       await logUserAction('clear_all_restroom_alerts', 'notification');
     }
     if (type === 'system' || type === 'all') {
@@ -129,10 +147,10 @@ export function NotificationCenter({
   // Re-show if a previously dismissed alert gets more severe or if new ones appear
   React.useEffect(() => {
     setDismissed(prev => {
-      const currentIds = new Set(alerts.map(a => a.participantId));
+      const currentIds = new Set(alerts.map(alertKey));
       // Remove dismissed entries that are no longer in alerts (they returned)
       const cleaned = new Set([...prev].filter(id => currentIds.has(id)));
-      return cleaned;
+      return cleaned.size === prev.size ? prev : cleaned;
     });
   }, [alerts]);
 
@@ -141,10 +159,13 @@ export function NotificationCenter({
     return null;
   }
 
-  const handleMarkBack = async (participantId: string) => {
-    await onMarkBack(participantId);
-    await logUserAction('mark_participant_back', 'participant', participantId);
-    handleDismiss(participantId, 'restroom');
+  const handleMarkBack = async (alert: RestroomAlert) => {
+    setMarkingBack(alert.participantId);
+    try {
+      if (await onMarkBack(alert.participantId)) void handleDismiss(alertKey(alert), 'restroom');
+    } finally {
+      setMarkingBack(null);
+    }
   };
 
   return (
@@ -160,14 +181,14 @@ export function NotificationCenter({
           {totalCount > 0 && (
             <span className={cn(
               "absolute top-0 right-0 flex h-4.5 w-4.5 items-center justify-center rounded-full text-[10px] font-bold text-white ring-2 ring-background",
-              urgentCount > 0 ? "bg-red-500 animate-pulse" : "bg-amber-500"
+              urgentCount > 0 ? "bg-red-700" : "bg-amber-700"
             )}>
               {totalCount > 9 ? '9+' : totalCount}
             </span>
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[calc(100vw-1rem)] sm:w-96 p-0 shadow-2xl border-2">
+      <PopoverContent align="end" className="w-[calc(100vw-1rem)] sm:w-96 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-0 shadow-2xl border-2">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b bg-muted/40">
           <div className="flex items-center gap-2">
@@ -196,16 +217,23 @@ export function NotificationCenter({
             </Button>
           )}
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+          <div>
+            <p className="text-sm font-medium">Device alerts</p>
+            <p className="text-xs text-muted-foreground">{device.status === 'blocked' ? 'Blocked in browser settings' : device.status === 'unavailable' ? 'Unavailable in this browser' : device.status === 'on' ? 'On while the workspace is connected' : 'Off'}</p>
+          </div>
+          {['on', 'off'].includes(device.status) && <Button variant="outline" size="sm" disabled={device.pending} onClick={device.toggle}>{device.pending ? 'Updating…' : device.status === 'on' ? 'Turn off' : 'Enable pop-ups'}</Button>}
+          {device.feedback && <p role="status" className="w-full text-xs text-muted-foreground">{device.feedback}</p>}
+        </div>
 
         {/* Tabbed Content */}
         {totalCount === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 text-center px-4">
             <Bell className="h-8 w-8 text-muted-foreground/30 mb-2" />
             <p className="text-sm text-muted-foreground">No notifications</p>
-            <p className="text-xs text-muted-foreground/60 mt-1">All systems are running normally</p>
           </div>
         ) : (
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+          <Tabs value={visibleAlerts.length && visibleSystemNotifications.length ? activeTab : visibleAlerts.length ? 'restroom' : 'system'} onValueChange={setActiveTab} className="w-full">
             <TabsList className="w-full justify-start rounded-none border-b bg-transparent p-0 h-auto">
               {visibleAlerts.length > 0 && (
                 <TabsTrigger 
@@ -246,8 +274,8 @@ export function NotificationCenter({
                           </div>
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-semibold truncate">{alert.participantName}</p>
-                          <p className="text-xs text-muted-foreground truncate">{alert.committee}</p>
+                          <p className="text-sm font-semibold [overflow-wrap:anywhere]">{alert.participantName}</p>
+                          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{alert.committee}</p>
                           <div className="flex items-center gap-1 mt-1">
                             <Clock className="h-3 w-3 text-red-500" />
                             <span className="text-xs font-medium text-red-500">{alert.elapsedLabel}</span>
@@ -256,16 +284,17 @@ export function NotificationCenter({
                             size="sm"
                             variant="outline"
                             className="mt-2 h-7 text-xs w-full border-green-500/50 text-green-700 dark:text-green-400 hover:bg-green-500/10"
-                            onClick={() => handleMarkBack(alert.participantId)}
+                            disabled={markingBack !== null}
+                            onClick={() => handleMarkBack(alert)}
                           >
-                            ✓ Mark as Back
+                            {markingBack === alert.participantId ? 'Updating…' : 'Mark as back'}
                           </Button>
                         </div>
                         <Button
                           variant="ghost"
                           size="icon"
                           className="h-6 w-6 flex-shrink-0 text-muted-foreground hover:text-foreground -mt-0.5 -mr-1"
-                          onClick={() => handleDismiss(alert.participantId, 'restroom')}
+                          onClick={() => handleDismiss(alertKey(alert), 'restroom')}
                           title="Dismiss"
                         >
                           <X className="h-3 w-3" />
@@ -311,8 +340,8 @@ export function NotificationCenter({
                             </div>
                           </div>
                           <div className="flex-1 min-w-0">
-                            <p className="text-sm font-semibold truncate">{notification.title}</p>
-                            <p className="text-xs text-muted-foreground mt-1">{notification.message}</p>
+                            <p className="text-sm font-semibold [overflow-wrap:anywhere]">{notification.title}</p>
+                            <Link href="/log" className="mt-1 block text-xs text-muted-foreground underline" onClick={() => setIsOpen(false)}>{notification.message}</Link>
                             <div className="flex items-center gap-1 mt-1">
                               <Clock className="h-3 w-3 text-muted-foreground" />
                               <span className="text-xs text-muted-foreground">

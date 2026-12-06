@@ -4,6 +4,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import * as z from 'zod';
+import { profileFormSchema } from '@/lib/form-schemas';
 import type { AdminManagedUser } from '@/types';
 import { Button } from '@/components/ui/button';
 import {
@@ -27,15 +28,9 @@ import { Input } from '@/components/ui/input';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useToast } from '@/hooks/use-toast';
 import { useEffect, useTransition, useState } from 'react';
-import { db } from '@/lib/firebase';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { updateAccountProfile } from '@/lib/accounts';
 import { getGoogleDriveImageSrc } from '@/lib/utils';
 import { Link as LinkIcon } from 'lucide-react';
-
-const profileFormSchema = z.object({
-  displayName: z.string().min(2, 'Name must be at least 2 characters.').max(50, 'Name must be at most 50 characters.'),
-  imageUrl: z.string().url({ message: "Please enter a valid URL." }).optional().or(z.literal('')),
-});
 
 type ProfileFormData = z.infer<typeof profileFormSchema>;
 
@@ -83,16 +78,10 @@ export function ProfileForm({ isOpen, onOpenChange, adminUser, onFormSubmitSucce
     }
   }, [currentImageUrl, imagePreview]);
 
-
   const onSubmit = (data: ProfileFormData) => {
     startTransition(async () => {
       try {
-        const userDocRef = doc(db, 'users', adminUser.id);
-        await setDoc(userDocRef, {
-          displayName: data.displayName.trim(),
-          imageUrl: data.imageUrl?.trim() || '',
-          updatedAt: serverTimestamp(),
-        }, { merge: true });
+        await updateAccountProfile(adminUser.id, data.displayName.trim(), data.imageUrl?.trim() || '');
 
         toast({ title: 'Profile Updated', description: 'Your profile has been updated successfully.' });
         onFormSubmitSuccess?.();
@@ -124,6 +113,9 @@ export function ProfileForm({ isOpen, onOpenChange, adminUser, onFormSubmitSucce
           <DialogDescription>
             Update your display name and avatar. Click save when you're done.
           </DialogDescription>
+          <p className="text-sm text-muted-foreground">
+            Your display name and avatar identify your account in the workspace. These profile details are optional. See the <a className="text-primary underline underline-offset-4" href="/privacy" target="_blank" rel="noopener noreferrer">privacy notice (opens in a new tab)</a>.
+          </p>
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6 py-4">

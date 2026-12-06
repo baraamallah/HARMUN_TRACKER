@@ -3,10 +3,10 @@
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/use-auth';
-import { 
-  PlusCircle, Layers, Trash2, Loader2, Users as UsersIcon, 
-  Calendar, Filter, ChevronLeft, ChevronRight, ChevronsLeft, 
-  ChevronsRight, Bell, Timer 
+import {
+  PlusCircle, Layers, Trash2, Loader2, Users as UsersIcon,
+  Calendar, Filter, ChevronLeft, ChevronRight, ChevronsLeft,
+  ChevronsRight, Bell, BellOff, Timer, Search, UserCheck, UserX, Coffee, RefreshCw, Download, X
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -43,42 +43,53 @@ import { ExportCsvButton } from '@/components/participants/ExportCsvButton';
 import { ExportExcelButton } from '@/components/participants/ExportExcelButton';
 import { RestroomTimer } from '@/components/participants/RestroomTimer';
 import type { Participant, VisibleColumns, AttendanceStatus } from '@/types';
-import { getParticipants } from '@/lib/actions';
 import { isEffectivelyAbsent } from '@/lib/utils';
 import { useDebounce } from '@/hooks/use-debounce';
+import { deliverDeviceAlert, useDeviceAlertPreference } from '@/hooks/use-device-alerts';
 import { useToast } from '@/hooks/use-toast';
-import { db } from '@/lib/firebase';
-import { doc, writeBatch, serverTimestamp, collection, onSnapshot, query, orderBy, limit } from 'firebase/firestore';
 import { ALL_ATTENDANCE_STATUSES_OPTIONS } from '@/lib/constants';
-import { transformParticipantDoc } from '@/lib/client-transformers';
+import { PageHeader, MetricGrid, LiveStatus, Pagination } from '@/components/dashboard/Workspace';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useConferenceSettings } from '@/hooks/use-conference-settings';
+import { useParticipantRoster } from '@/hooks/use-live-collection';
+import { useLiveData } from '@/hooks/use-live-data';
+import { setParticipantAttendance, deleteRosterEntries, getSystemSchools, getSystemCommittees } from '@/lib/actions';
+import { filterParticipantDirectory, safePage } from '@/lib/dashboard-filters';
 
-interface ParticipantDashboardClientProps {
-  initialParticipants: Participant[];
-  systemSchools: string[];
-  systemCommittees: string[];
-}
 
 type StatusFilterValue = 'All' | 'Present' | 'Absent' | 'Others';
 
-export function ParticipantDashboardClient({ initialParticipants, systemSchools, systemCommittees }: ParticipantDashboardClientProps) {
+export function ParticipantDashboardClient() {
+  const schools = useLiveData(getSystemSchools, 'workspace');
+  const committees = useLiveData(getSystemCommittees, 'workspace');
+  const systemSchools = ['All Schools', ...(schools.data ?? [])];
+  const systemCommittees = ['All Committees', ...(committees.data ?? [])];
+
   const router = useRouter();
   const { toast } = useToast();
-  const { loggedInUser: user, permissions, authSessionLoading: isAuthLoading } = useAuth();
+  const { loggedInUser: user, userAppRole, adminUser, permissions, authSessionLoading: isAuthLoading } = useAuth();
+  const canReceiveAlerts = userAppRole === 'owner' || (userAppRole === 'admin' && permissions?.canReceiveNotifications === true);
+  const restroomAlertsEnabled = canReceiveAlerts && adminUser?.notificationPreferences?.restroomAlerts !== false;
+  const deviceAlerts = useDeviceAlertPreference(user?.id ?? '', canReceiveAlerts);
+  const deviceStatus = { on: 'On', off: 'Off', blocked: 'Browser blocked', unavailable: 'Unavailable' }[deviceAlerts.status];
 
-  const [participants, setParticipants] = React.useState<Participant[]>(initialParticipants);
-  const [isLoading, setIsLoading] = React.useState(true);
+
 
   const [searchTerm, setSearchTerm] = React.useState('');
   const [selectedSchool, setSelectedSchool] = React.useState('All Schools');
   const [selectedCommittee, setSelectedCommittee] = React.useState('All Committees');
   const [statusFilter, setStatusFilter] = React.useState<StatusFilterValue>('All');
   const [dayFilter, setDayFilter] = React.useState<'All' | 'Day 1' | 'Day 2' | 'Both Days'>('All');
-  const [currentDay, setCurrentDay] = React.useState<'day1' | 'day2'>('day1');
+  const { currentDay, restroomThreshold } = useConferenceSettings();
 
   const [isFormOpen, setIsFormOpen] = React.useState(false);
   const [participantToEdit, setParticipantToEdit] = React.useState<Participant | null>(null);
 
-  const debouncedSearchTerm = useDebounce(searchTerm, 300);
+  const debouncedSearchTerm = useDebounce(searchTerm, 150);
+  const live = useParticipantRoster(!isAuthLoading && !!user);
+  const isLoading = live.loading;
+  const participants = React.useMemo(() => filterParticipantDirectory(live.items, debouncedSearchTerm, selectedSchool, selectedCommittee), [live.items, debouncedSearchTerm, selectedSchool, selectedCommittee]);
+  const fetchData = live.refresh;
 
   const [visibleColumns, setVisibleColumns] = React.useState<VisibleColumns>({
     selection: true, avatar: true, name: true, school: true,
@@ -93,24 +104,10 @@ export function ParticipantDashboardClient({ initialParticipants, systemSchools,
   // Pagination state
   const [currentPage, setCurrentPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(10);
-  const [restroomThreshold, setRestroomThreshold] = React.useState(10);
+
 
   // For tracking status changes for notifications
   const prevStatusesRef = React.useRef<Record<string, AttendanceStatus>>({});
-
-  // Fetch restroom threshold from settings
-  React.useEffect(() => {
-    const configRef = doc(db, 'system_config', 'main_settings');
-    const unsub = onSnapshot(configRef, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        if (data.restroomAlertThresholdMinutes) {
-          setRestroomThreshold(data.restroomAlertThresholdMinutes);
-        }
-      }
-    });
-    return () => unsub();
-  }, []);
 
   React.useEffect(() => {
     if (!isAuthLoading && !user) {
@@ -118,146 +115,19 @@ export function ParticipantDashboardClient({ initialParticipants, systemSchools,
     }
   }, [isAuthLoading, user, router]);
 
-  const fetchData = React.useCallback(async () => {
-    if (isAuthLoading || !user) return;
-
-    setIsLoading(true);
-    try {
-      // Always fetch all statuses; we group Present/Absent/Others client-side
-      const fetchedParticipants = await getParticipants({
-        school: selectedSchool,
-        committee: selectedCommittee,
-        status: 'All',
-        searchTerm: debouncedSearchTerm,
-      });
-      setParticipants(fetchedParticipants);
-    } catch (error: any) {
-      console.error("Failed to fetch filtered data:", error);
-      toast({ title: "Error", description: error.message || "Could not load participants.", variant: "destructive" });
-    } finally {
-      setIsLoading(false);
-    }
-  }, [selectedSchool, selectedCommittee, statusFilter, debouncedSearchTerm, toast, isAuthLoading, user]);
-
   React.useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  // Real-time listener for auto-refresh when new data is added
-  const fetchDataRef = React.useRef(fetchData);
-  React.useEffect(() => {
-    fetchDataRef.current = fetchData;
-  }, [fetchData]);
-
-  React.useEffect(() => {
-    if (isAuthLoading || !user) return;
-
-    const participantsRef = collection(db, 'participants');
-    // We listen to the most recent changes to keep the data fresh
-    // Note: We avoid ordering here specifically if we just want change notifications
-    const q = query(participantsRef, orderBy('updatedAt', 'desc'), limit(50));
-
-    let isFirstSnapshot = true;
-
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        // Skip the first snapshot (initial load handled by fetchData)
-        if (isFirstSnapshot) {
-          isFirstSnapshot = false;
-          // Pre-populate the prevStatusesRef with the initial state from current participants
-          snapshot.docs.forEach(doc => {
-            const data = doc.data();
-            prevStatusesRef.current[doc.id] = data.status;
-          });
-          return;
-        }
-
-        const changes = snapshot.docChanges();
-        if (changes.length > 0 && !snapshot.metadata.hasPendingWrites) {
-          console.log('Atomic update(s) detected:', changes.length);
-          
-          let needsSort = false;
-          const processedChanges: { type: string, transformed: Participant }[] = [];
-
-          changes.forEach(change => {
-            const data = change.doc.data();
-            const transformed = transformParticipantDoc(change.doc.id, data);
-            const oldStatus = prevStatusesRef.current[change.doc.id];
-            
-            // Trigger notification if status changed to 'Restroom Break'
-            if (change.type === 'modified' && transformed.status === 'Restroom Break' && oldStatus !== 'Restroom Break') {
-               toast({
-                 title: "Restroom Break Started",
-                 description: `${transformed.name} is now on a restroom break.`,
-                 className: "bg-purple-100 border-purple-500 dark:bg-purple-900/50",
-               });
-               
-               // Browser notification if supported and permitted
-               if ("Notification" in window && Notification.permission === "granted") {
-                  new Notification("Restroom Break Started", {
-                    body: `${transformed.name} (${transformed.committee}) just started their break.`,
-                    icon: "/favicon.ico"
-                  });
-               }
-            }
-
-            // Update the ref for next time
-            prevStatusesRef.current[change.doc.id] = transformed.status;
-            processedChanges.push({ type: change.type, transformed });
-          });
-
-          setParticipants(prev => {
-            let next = [...prev];
-            let listNeedsSort = false;
-
-            processedChanges.forEach(({ type, transformed }) => {
-              if (type === 'added') {
-                if (!next.find(p => p.id === transformed.id)) {
-                  next.push(transformed);
-                  listNeedsSort = true;
-                }
-              } else if (type === 'modified') {
-                const index = next.findIndex(p => p.id === transformed.id);
-                if (index > -1) {
-                  next[index] = transformed;
-                } else {
-                  next.push(transformed);
-                  listNeedsSort = true;
-                }
-              } else if (type === 'removed') {
-                next = next.filter(p => p.id !== transformed.id);
-              }
-            });
-
-            if (listNeedsSort) {
-              return next.sort((a, b) => a.name.localeCompare(b.name));
-            }
-            return next;
-          });
-        }
-      },
-      (error) => {
-        console.error('Real-time listener error:', error);
+    if (isLoading) return;
+    const previous = prevStatusesRef.current;
+    live.items.forEach(participant => {
+      if (restroomAlertsEnabled && previous[participant.id] && previous[participant.id] !== 'Restroom Break' && participant.status === 'Restroom Break') {
+        toast({ title: 'Restroom break started', description: participant.name + ' is now on a restroom break.' });
+        if (user?.id) void deliverDeviceAlert(user.id, 'Restroom break started', 'Open HARMUN to review attendance.').catch(() => {
+          window.dispatchEvent(new CustomEvent('harmun-diagnostic', { detail: 'Desktop notifications' }));
+        });
       }
-    );
-
-    return () => unsubscribe();
-  }, [isAuthLoading, user]);
-
-  // Fetch current conference day on mount
-  React.useEffect(() => {
-    const fetchCurrentDay = async () => {
-      try {
-        const { getCurrentConferenceDay } = await import('@/lib/actions');
-        const day = await getCurrentConferenceDay();
-        setCurrentDay(day);
-      } catch (error) {
-        console.error('Error fetching current conference day:', error);
-      }
-    };
-    fetchCurrentDay();
-  }, []);
+    });
+    prevStatusesRef.current = Object.fromEntries(live.items.map(p => [p.id, p.status]));
+  }, [live.items, isLoading, restroomAlertsEnabled, toast, user?.id]);
 
   // Client-side day + effective status filtering (Stepped Out = Absent, anything else = Present)
   const filteredParticipants = React.useMemo(() => {
@@ -287,19 +157,9 @@ export function ParticipantDashboardClient({ initialParticipants, systemSchools,
   }, [participants, dayFilter, statusFilter]);
 
   // Pagination calculation
-  const totalPages = Math.ceil(filteredParticipants.length / pageSize);
-
-  const requestNotificationPermission = () => {
-    if ("Notification" in window) {
-      Notification.requestPermission().then(permission => {
-        if (permission === "granted") {
-          toast({ title: "Notifications Enabled", description: "You will now receive alerts for restroom breaks." });
-        }
-      });
-    } else {
-      toast({ title: "Not Supported", description: "This browser does not support desktop notifications.", variant: "destructive" });
-    }
-  };
+  const totalPages = Math.max(1, Math.ceil(filteredParticipants.length / pageSize));
+  React.useEffect(() => { setCurrentPage(page => safePage(page, filteredParticipants.length, pageSize)); }, [filteredParticipants.length, pageSize]);
+  React.useEffect(() => { setSelectedParticipantIds(ids => ids.filter(id => filteredParticipants.some(p => p.id === id))); }, [filteredParticipants]);
 
   const displayedParticipants = React.useMemo(() => {
     const startIndex = (currentPage - 1) * pageSize;
@@ -327,7 +187,7 @@ export function ParticipantDashboardClient({ initialParticipants, systemSchools,
     const currentDayAbsent = participants.filter(p => isEffectivelyAbsent(p.status)).length;
 
     const currentDayOthers = participants.filter(p => isOthersStatus(p.status)).length;
-    
+
     return {
       total,
       currentDayPresent,
@@ -360,15 +220,8 @@ export function ParticipantDashboardClient({ initialParticipants, systemSchools,
     if (selectedParticipantIds.length === 0) return;
     setIsBulkUpdating(true);
     try {
-      const batch = writeBatch(db);
-      selectedParticipantIds.forEach(id => {
-        batch.update(doc(db, "participants", id), { 
-          status, 
-          updatedAt: serverTimestamp(),
-          restroomBreakStartTime: status === 'Restroom Break' ? serverTimestamp() : null
-        });
-      });
-      await batch.commit();
+      await setParticipantAttendance(selectedParticipantIds, status, 'status', live.items[0]?.day ?? currentDay);
+      fetchData();
       toast({ title: "Bulk Update Successful", description: `${selectedParticipantIds.length} participant(s) updated to ${status}.` });
       fetchData();
     } catch (error: any) {
@@ -389,11 +242,8 @@ export function ParticipantDashboardClient({ initialParticipants, systemSchools,
     if (selectedParticipantIds.length === 0) return;
     setIsBulkDeleting(true);
     try {
-      const batch = writeBatch(db);
-      selectedParticipantIds.forEach(id => {
-        batch.delete(doc(db, "participants", id));
-      });
-      await batch.commit();
+      await deleteRosterEntries('participants', selectedParticipantIds);
+      fetchData();
       toast({ title: "Bulk Delete Successful", description: `${selectedParticipantIds.length} participant(s) deleted.` });
       fetchData();
       setSelectedParticipantIds([]);
@@ -421,15 +271,6 @@ export function ParticipantDashboardClient({ initialParticipants, systemSchools,
         <div className="flex items-start justify-between gap-4">
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Attendance Dashboard</h1>
-            <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={requestNotificationPermission}
-                className="h-8 px-3 text-[10px] font-bold uppercase tracking-wider border-2 hover:bg-purple-50 hover:text-purple-600 dark:hover:bg-purple-950/30"
-              >
-                <Bell className="mr-1.5 h-3.5 w-3.5" />
-                Enable Alerts
-            </Button>
           </div>
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-green-100 dark:bg-green-900/30 border border-green-300 dark:border-green-700">
             <div className="h-2 w-2 rounded-full bg-green-500 animate-pulse" />
@@ -444,6 +285,20 @@ export function ParticipantDashboardClient({ initialParticipants, systemSchools,
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-72 p-2">
+              {canReceiveAlerts && <>
+                <DropdownMenuItem className="min-h-11 cursor-pointer gap-2"
+                  disabled={deviceAlerts.pending || (deviceAlerts.status !== 'on' && deviceAlerts.status !== 'off')}
+                  onSelect={() => {
+                    void deviceAlerts.toggle().then(message => {
+                      if (message) toast({ title: 'Device alerts', description: message });
+                    });
+                  }}>
+                  {deviceAlerts.status === 'on' ? <BellOff className="size-4" aria-hidden="true" /> : <Bell className="size-4" aria-hidden="true" />}
+                  <span className="flex-1">{deviceAlerts.status === 'on' ? 'Turn off device alerts' : 'Enable device alerts'}</span>
+                  <span className="text-xs text-muted-foreground">{deviceStatus}</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>}
               <div className="flex flex-col gap-2">
                 <ImportCsvDialog onImportSuccess={fetchData} />
                 <ExportExcelButton
@@ -477,7 +332,7 @@ export function ParticipantDashboardClient({ initialParticipants, systemSchools,
               </span>
             </div>
           </div>
-          <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4">
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 sm:gap-4">
             <div>
               <div className="text-xs sm:text-sm text-muted-foreground mb-1">Today's Status</div>
               <div className="flex gap-3 sm:gap-4">
@@ -583,7 +438,7 @@ export function ParticipantDashboardClient({ initialParticipants, systemSchools,
 
       {/* Pagination Controls */}
       {!isLoading && filteredParticipants.length > 0 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-2 py-4 border-t bg-muted/20 rounded-xl">
+        <div className="flex flex-col md:flex-row md:flex-wrap items-center justify-between gap-4 px-2 py-4 border-t bg-muted/20 rounded-xl">
           <div className="flex items-center gap-2 order-2 sm:order-1">
             <span className="text-xs sm:text-sm text-muted-foreground font-medium">
               Showing <span className="text-foreground font-bold">{((currentPage - 1) * pageSize) + 1}</span> to <span className="text-foreground font-bold">{Math.min(currentPage * pageSize, filteredParticipants.length)}</span> of <span className="text-foreground font-bold">{filteredParticipants.length}</span>
@@ -593,7 +448,7 @@ export function ParticipantDashboardClient({ initialParticipants, systemSchools,
             <div className="flex items-center gap-2">
               <span className="text-xs text-muted-foreground font-bold uppercase tracking-wider hidden xs:inline">Lines:</span>
               <Select value={pageSize.toString()} onValueChange={(val) => setPageSize(Number(val))}>
-                <SelectTrigger className="w-[70px] h-8 text-xs font-bold border-2">
+                <SelectTrigger className="w-[70px] min-h-8 text-xs font-bold border-2">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

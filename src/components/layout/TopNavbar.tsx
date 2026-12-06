@@ -2,21 +2,10 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import {
-  Home,
-  Eye,
-  LogOut,
-  ShieldCheck,
-  LogIn,
-  Users2,
-  CalendarDays,
-  QrCode,
-  Clipboard,
-  BarChart,
-  User,
-  Menu,
-} from 'lucide-react';
+import { RouterProvider, Tabs } from '@heroui/react';
+import { usePathname, useRouter } from 'next/navigation';
+import { ChevronRight, Eye, Info, LogOut, LogIn, User, Menu, Search, Users2 } from 'lucide-react';
+import { activeWorkspacePath, workspaceNavGroups, workspaceNavItems } from '@/lib/workspace-navigation';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -29,241 +18,295 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Logo } from '@/components/shared/Logo';
-import { cn } from '@/lib/utils';
 import { ThemeToggleButton } from '@/components/shared/theme-toggle-button';
-import { useAuth } from '@/hooks/use-auth';
-import { auth, db } from '@/lib/firebase';
-import { signOut } from 'firebase/auth';
+import { signOut, useAuth } from '@/hooks/use-auth';
 import { useToast } from '@/hooks/use-toast';
-import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { NotificationCenter } from '@/components/notifications/NotificationCenter';
+import { Sheet, SheetContent, SheetTrigger, SheetTitle, SheetDescription } from '@/components/ui/sheet';
+import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import { NotificationCenter, type SystemNotification } from '@/components/notifications/NotificationCenter';
 import { useRestroomAlerts } from '@/hooks/use-restroom-alerts';
-import { collection, query, where, onSnapshot, doc, updateDoc, serverTimestamp } from 'firebase/firestore';
-import { logUserAction, logAuthentication, logError } from '@/lib/logging';
-import type { Participant } from '@/types';
+import { useParticipantRoster, useStaffRoster } from '@/hooks/use-live-collection';
+import { filterParticipantDirectory, filterStaffDirectory, matchesSearch } from '@/lib/dashboard-filters';
+import { useConferenceSettings } from '@/hooks/use-conference-settings';
+import { useLiveData } from '@/hooks/use-live-data';
+import { logger } from '@/lib/logging';
+import { setParticipantAttendance } from '@/lib/actions';
 
-interface NavItem {
-  href: string;
-  icon: React.ElementType;
-  label: string;
-  tooltip: string;
+function loadNotificationActivity(signal: AbortSignal) {
+  return logger.getLogs({ limit: 25, startDate: new Date(Date.now() - 3_600_000), signal });
 }
-
-const baseNavItems: NavItem[] = [
-  { href: '/', icon: Home, label: 'Dashboard', tooltip: 'Participant Dashboard' },
-  { href: '/in-session', icon: CalendarDays, label: 'In Session', tooltip: 'Committee Session Management' },
-  { href: '/staff', icon: Users2, label: 'Staff', tooltip: 'Staff Management' },
-  { href: '/checkin', icon: QrCode, label: 'Check-in', tooltip: 'Participant Check-in / Status Update' },
-  { href: '/staff-checkin', icon: Clipboard, label: 'Staff Status', tooltip: 'Staff Status Update Page' },
-];
-
-const adminNavItems: NavItem[] = [
-  { href: '/qr-management', icon: QrCode, label: 'QR Management', tooltip: 'Manage QR Codes' },
-  { href: '/superior-admin/analytics', icon: BarChart, label: 'Analytics', tooltip: 'Analytics Dashboard' },
-];
-
-const ownerOnlyNavItems: NavItem[] = [
-  { href: '/superior-admin', icon: ShieldCheck, label: 'Superior Admin', tooltip: 'Superior Admin Panel' },
-];
 
 export function TopNavbar() {
   const pathname = usePathname();
+  const router = useRouter();
   const { toast } = useToast();
-  const { loggedInUser, userAppRole, adminUser, permissions, authSessionLoading, sessionState, updateSessionActivity } = useAuth();
+  const { loggedInUser, userAppRole, adminUser, permissions, authSessionLoading } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
+  const [isSearchOpen, setIsSearchOpen] = React.useState(false);
+  const [search, setSearch] = React.useState('');
+  const [isMac, setIsMac] = React.useState(false);
+  const searchTrigger = React.useRef<HTMLButtonElement>(null);
 
-  // ── Notification Center: fetch all restroom-break participants ──────────
-  const [allParticipants, setAllParticipants] = React.useState<Participant[]>([]);
-  const [alertThresholdMs, setAlertThresholdMs] = React.useState(10 * 60 * 1000);
-
-  const showNotifications =
-    userAppRole === 'owner' ||
+  const showNotifications = userAppRole === 'owner' ||
     ((userAppRole === 'admin' || userAppRole === 'session_manager') && permissions?.canReceiveNotifications === true);
-
-  React.useEffect(() => {
-    if (!showNotifications) return;
-
-    // Fetch threshold from system config
-    import('@/lib/firebase').then(({ db }) => {
-      import('firebase/firestore').then(({ doc, getDoc }) => {
-        const configRef = doc(db, 'system_config', 'main_settings');
-        getDoc(configRef).then(snap => {
-          if (snap.exists() && snap.data().restroomAlertThresholdMinutes) {
-            setAlertThresholdMs(snap.data().restroomAlertThresholdMinutes * 60 * 1000);
-          }
-        }).catch(console.error);
-      });
-    });
-
-    // Real-time listener for all participants in Restroom Break
-    const participantsRef = collection(db, 'participants');
-    const q = query(participantsRef, where('status', '==', 'Restroom Break'));
-    const unsubscribe = onSnapshot(q, snapshot => {
-      let data = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Participant));
-      
-      // Filter for session managers: only show their own committee
-      if (userAppRole === 'session_manager' && adminUser?.defaultCommittee) {
-        data = data.filter(p => p.committee === adminUser.defaultCommittee);
-      }
-      
-      setAllParticipants(data);
-    });
-    return () => unsubscribe();
-  }, [showNotifications]);
-
-  const adminAlerts = useRestroomAlerts(allParticipants, alertThresholdMs);
+  const canSearchRecords = userAppRole === 'owner' || userAppRole === 'admin';
+  const searchRecords = canSearchRecords && isSearchOpen && search.trim().length >= 2;
+  const roster = useParticipantRoster(searchRecords || (showNotifications && adminUser?.notificationPreferences?.restroomAlerts !== false));
+  const staff = useStaffRoster(searchRecords);
+  const participantMatches = searchRecords ? filterParticipantDirectory(roster.items, search, 'All Schools', 'All Committees').slice(0, 6) : [];
+  const staffMatches = searchRecords ? filterStaffDirectory(staff.items, search, 'All Teams').slice(0, 6) : [];
+  const { currentDay, restroomThreshold } = useConferenceSettings(showNotifications);
+  const adminAlerts = useRestroomAlerts(roster.items, currentDay ? restroomThreshold * 60_000 : Infinity);
+  const activity = useLiveData(loadNotificationActivity, 'workspace', showNotifications && canSearchRecords && permissions?.canAccessLogs === true);
+  const systemNotifications = (activity.data ?? []).flatMap<SystemNotification>(item => {
+    const type = item.category === 'security' ? 'security'
+      : item.level === 'error' || item.category === 'error' ? 'error'
+      : item.level === 'warning' ? 'warning'
+      : item.category === 'system_event' ? 'info'
+      : adminUser?.notificationPreferences?.userActivityAlerts && item.category === 'user_action' && item.resourceType !== 'notification' ? 'activity'
+      : null;
+    if (!type) return [];
+    return [{
+      id: item.id, timestamp: new Date(item.timestamp), type,
+      title: type === 'security' ? 'Security activity' : type === 'error' ? 'Workspace error' : type === 'warning' ? 'Workspace warning' : type === 'activity' ? 'User activity' : 'System update',
+      message: 'Open the activity log for details.',
+    }];
+  });
 
   const handleMarkBack = async (participantId: string) => {
+    const participant = roster.items.find(person => person.id === participantId);
+    if (!participant) return false;
     try {
-      // Update session activity for session managers
-      if (userAppRole === 'session_manager') {
-        await updateSessionActivity();
-      }
-      
-      await updateDoc(doc(db, 'participants', participantId), {
-        status: 'Present',
-        restroomBreakStartTime: null,
-        updatedAt: serverTimestamp(),
-      });
-      
-      await logUserAction('mark_participant_back_from_notification', 'participant', participantId, {
-        previousStatus: 'Restroom Break',
-        newStatus: 'Present',
-        source: 'notification_center'
-      });
-      
-      toast({ title: 'Participant Returned', description: 'Status updated to Present.' });
-    } catch (err) {
-      console.error(err);
-      await logError('Failed to mark participant back from notification', err, { participantId });
-      toast({ title: 'Error', description: 'Could not update status.', variant: 'destructive' });
+      await setParticipantAttendance([participantId], 'Present', 'status', participant.day);
+      roster.refresh();
+      toast({ title: 'Participant returned', description: 'Status updated to Present.' });
+      return true;
+    } catch (error) {
+      toast({ title: 'Could not update attendance', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+      window.dispatchEvent(new CustomEvent('harmun-diagnostic', { detail: 'Attendance update' }));
+      return false;
     }
-  };
-  // ────────────────────────────────────────────────────────────────────────
-
-  const getTimestamp = (val: any): number => {
-    if (!val) return Date.now();
-    if (typeof val === 'number') return val;
-    if (typeof val === 'string') return new Date(val).getTime();
-    if (val && typeof val === 'object' && 'toDate' in val && typeof val.toDate === 'function') {
-      return val.toDate().getTime();
-    }
-    return Date.now();
   };
 
   const handleLogout = async () => {
     try {
-      await logUserAction('logout_initiated', 'authentication', loggedInUser?.uid);
-      await signOut(auth);
-      
-      const lastActivityTime = getTimestamp(sessionState?.lastActivity);
-      
-      await logAuthentication('logout', true, { 
-        userRole: userAppRole,
-        sessionDuration: Date.now() - lastActivityTime
-      });
-      toast({ title: 'Logged Out', description: 'You have been successfully logged out.' });
-    } catch (error) {
-      console.error("Error signing out: ", error);
-      await logError('Logout failed', error);
-      await logAuthentication('logout', false, { error: String(error) });
-      toast({ title: 'Logout Error', description: 'Failed to sign out.', variant: 'destructive' });
+      await signOut();
+    } catch {
+      toast({ title: 'Could not sign out', variant: 'destructive' });
     }
   };
 
   const getAvatarFallback = () => {
-    if (loggedInUser?.displayName) return loggedInUser.displayName.substring(0, 2).toUpperCase();
+    if (adminUser?.displayName) return adminUser.displayName.substring(0, 2).toUpperCase();
     if (loggedInUser?.email) return loggedInUser.email.substring(0, 2).toUpperCase();
     return 'U';
   };
 
-  const navItemsToRender = React.useMemo(() => {
-    if (userAppRole === 'session_manager') return [baseNavItems[1]]; // Only "In Session"
+  const navItemsToRender = workspaceNavItems(userAppRole, permissions);
+  const contextualPage = pathname === '/superior-admin/profile'
+    ? { href: pathname, label: 'My profile', icon: User, group: 'Administration' as const }
+    : pathname === '/about'
+      ? { href: pathname, label: 'About', icon: Info, group: 'Conference' as const }
+      : null;
+  const tabItems = contextualPage && navItemsToRender.length > 0
+    ? [...navItemsToRender, contextualPage]
+    : navItemsToRender;
 
-    let items = [...baseNavItems];
-    if (userAppRole === 'owner') {
-      items.push(...adminNavItems);
-      items.push(...ownerOnlyNavItems);
-    } else if (userAppRole === 'admin') {
-      if (permissions?.canManageQRCodes) items.push(adminNavItems[0]);
-      if (permissions?.canAccessAnalytics) items.push(adminNavItems[1]);
-    } else {
-      items = items.filter(i => i.href === '/');
-    }
+  React.useEffect(() => {
+    setIsMobileMenuOpen(false);
+    setIsSearchOpen(false);
+  }, [pathname]);
 
-    return items.filter((item, index, self) => index === self.findIndex(t => t.href === item.href));
-  }, [userAppRole, permissions]);
+  React.useEffect(() => {
+    if (!isSearchOpen) setSearch('');
+  }, [isSearchOpen]);
 
-  const NavLinks = ({ isMobile = false }) => (
-    <nav className={cn('items-center space-x-1', isMobile ? 'flex flex-col space-y-2 space-x-0' : 'hidden md:flex')}>
-      {navItemsToRender.map(item => {
-        const content = (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={cn(
-              'flex items-center px-3 py-2 rounded-md text-sm font-medium transition-all duration-200 ease-in-out hover:scale-[1.02]',
-              pathname === item.href
-                ? 'bg-primary/10 text-primary shadow-sm'
-                : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
-            )}
-            onClick={async () => {
-              if (isMobile) setIsMobileMenuOpen(false);
-              if (pathname !== item.href) {
-                await logUserAction('navigate', 'page', item.href, {
-                  from: pathname,
-                  to: item.href,
-                  label: item.label,
-                  isMobile
-                });
-                
-                // Update session activity for session managers
-                if (userAppRole === 'session_manager') {
-                  await updateSessionActivity();
-                }
-              }
-            }}
-          >
-            <item.icon className={cn('h-5 w-5 mr-2', pathname === item.href ? 'text-primary' : '')} />
-            <span>{item.label}</span>
+  React.useEffect(() => {
+    setIsMac(/Mac|iPhone|iPad/.test(navigator.platform));
+    const openSearch = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.shiftKey) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setIsSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', openSearch);
+    return () => window.removeEventListener('keydown', openSearch);
+  }, []);
+
+  React.useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const closeOnDesktop = () => { if (desktop.matches) setIsMobileMenuOpen(false); };
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
+  }, []);
+
+  const groups = workspaceNavGroups.map(label => ({ label, items: navItemsToRender.filter(item => item.group === label) }))
+    .filter(group => group.items.length > 0);
+  const searchGroups = groups.map(group => ({
+    ...group, items: group.items.filter(item => matchesSearch([item.label, item.href, group.label], search)),
+  })).filter(group => group.items.length > 0);
+  const showPublicResult = matchesSearch(['Public Sheets roll call attendance'], search);
+  const showProfileResult = Boolean(adminUser && matchesSearch(['My profile account'], search));
+  const activePath = activeWorkspacePath(pathname);
+  const currentItem = tabItems.find(item => item.href === activePath);
+  const currentLabel = currentItem?.label
+    ?? (pathname === '/superior-admin/profile' ? 'My profile' : pathname === '/about' ? 'About' : 'Workspace');
+
+  function openPage(href: string) {
+    setIsSearchOpen(false);
+    router.push(href);
+  }
+
+  function renderLinks(mobile: boolean) {
+    return (
+      <nav aria-label="Workspace" className="space-y-6">
+        {navItemsToRender.length > 0 && (
+          <RouterProvider navigate={(href) => {
+            if (mobile) setIsMobileMenuOpen(false);
+            router.push(href);
+          }}>
+            <Tabs orientation="vertical" align="start" selectedKey={currentItem?.href ?? ''} className="workspace-nav-tabs w-full">
+              <Tabs.ListContainer className="w-full bg-transparent">
+                <Tabs.List aria-label="Workspace pages" className="w-full p-0">
+                  {tabItems.map(({ href, icon: Icon, label, group }, index) => (
+                    <Tabs.Tab
+                      key={href}
+                      id={href}
+                      href={href}
+                      className={`h-auto min-h-9 gap-3 rounded-lg px-3 py-2 text-muted-foreground data-[selected=true]:text-segment-foreground motion-reduce:transition-none ${index > 0 && tabItems[index - 1].group !== group ? 'mt-4' : ''}`}
+                      render={(domProps) => {
+                        // The href makes this tab an anchor in React Aria.
+                        const linkProps = domProps as React.ComponentPropsWithRef<'a'>;
+                        return (
+                          <Link
+                            {...linkProps}
+                            href={href}
+                            aria-controls={activePath === href ? 'main-content' : undefined}
+                            aria-current={activePath === href ? (pathname === href ? 'page' : 'location') : undefined}
+                            onClick={(event) => {
+                              linkProps.onClick?.(event);
+                              if (mobile && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) setIsMobileMenuOpen(false);
+                            }}
+                          />
+                        );
+                      }}
+                    >
+                      <Icon className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                      <span className="min-w-0">{label}</span>
+                      <Tabs.Indicator className="rounded-lg bg-segment shadow-none" />
+                    </Tabs.Tab>
+                  ))}
+                </Tabs.List>
+              </Tabs.ListContainer>
+            </Tabs>
+          </RouterProvider>
+        )}
+        <div className="border-t pt-3">
+          <Link href="/public" className="navigation-link" onClick={mobile ? () => setIsMobileMenuOpen(false) : undefined}>
+            <Eye className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" /> Public Sheets
           </Link>
-        );
-        if (isMobile) return content;
-        return (
-          <Tooltip key={item.href}>
-            <TooltipTrigger asChild>{content}</TooltipTrigger>
-            <TooltipContent side="bottom"><p>{item.tooltip}</p></TooltipContent>
-          </Tooltip>
-        );
-      })}
-    </nav>
-  );
+        </div>
+      </nav>
+    );
+  }
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur-sm">
-      <div className="container mx-auto flex h-16 items-center justify-between px-2 sm:px-6 lg:px-8">
-        <div className="flex items-center"><Logo /></div>
-
-        <div className="hidden md:flex items-center space-x-4"><NavLinks /></div>
-
-        <div className="flex items-center space-x-2">
+    <>
+      <aside className="app-navigation glass-surface hidden lg:block">
+        <div className="mb-5 flex h-14 items-center border-b px-3"><Logo size="sm" href={userAppRole === 'session_manager' ? '/in-session' : '/'} /></div>
+        {renderLinks(false)}
+      </aside>
+      <header className="app-topbar glass-surface sticky top-0 z-30 flex min-h-14 min-w-0 items-center justify-between gap-2 border-b bg-background px-2 sm:px-6">
+        <div className="flex min-w-0 items-center gap-1 sm:gap-3">
+          <div className="lg:hidden">
+            <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
+              <SheetTrigger asChild>
+                <Button variant="ghost" size="icon" className="size-10" aria-label="Open workspace navigation"><Menu className="size-5" /></Button>
+              </SheetTrigger>
+              <SheetContent side="left" className="w-[min(86vw,320px)] overflow-y-auto glass-surface data-[state=open]:duration-200 data-[state=closed]:duration-200">
+                <SheetTitle>HARMUN Tracker</SheetTitle>
+                <SheetDescription className="sr-only">Choose a workspace page</SheetDescription>
+                <div className="mt-6">{renderLinks(true)}</div>
+              </SheetContent>
+            </Sheet>
+          </div>
+          {currentItem && currentItem.group !== currentLabel && (
+            <span className="hidden items-center gap-2 whitespace-nowrap text-sm text-muted-foreground lg:flex">
+              {currentItem.group}<ChevronRight className="size-3.5" aria-hidden="true" />
+            </span>
+          )}
+          <span className="min-w-0 py-2 text-sm font-medium [overflow-wrap:anywhere]" title={currentLabel}>{currentLabel}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
+          <Dialog open={isSearchOpen} onOpenChange={setIsSearchOpen}>
+            <DialogTrigger asChild>
+              <Button ref={searchTrigger} variant="outline" aria-label="Search workspace" aria-keyshortcuts="Control+K Meta+K"
+                className="size-10 gap-2 px-0 sm:h-9 sm:min-h-9 sm:w-44 sm:justify-start sm:px-3">
+                <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="hidden sm:inline">Search</span>
+                <kbd className="ml-auto hidden whitespace-nowrap rounded border bg-muted px-1 font-mono text-[11px] text-muted-foreground sm:inline" aria-hidden="true">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="w-[calc(100%-2rem)] gap-0 overflow-hidden rounded-xl p-0"
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                searchTrigger.current?.focus();
+              }}>
+              <DialogTitle className="sr-only">Search workspace</DialogTitle>
+              <DialogDescription className="sr-only">Type to search. Use the arrow keys and Enter to open a result.</DialogDescription>
+              <Command label="Search workspace" shouldFilter={false}>
+                <CommandInput value={search} onValueChange={setSearch} placeholder={canSearchRecords ? 'Search pages, delegates, or staff' : 'Search pages'} />
+                <CommandList>
+                  <CommandEmpty>{searchRecords && (roster.loading || staff.loading) ? 'Searching the rosters…' : 'No matching results'}</CommandEmpty>
+                  {searchGroups.map(group => (
+                    <CommandGroup key={group.label} heading={group.label}>
+                      {group.items.map(({ href, icon: Icon, label }) => (
+                        <CommandItem key={href} value={href} onSelect={() => openPage(href)}>
+                          <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+                          {label}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  ))}
+                  {participantMatches.length > 0 && <CommandGroup heading="Delegates">
+                    {participantMatches.map(person => <CommandItem key={person.id} value={`delegate-${person.id}`} onSelect={() => openPage('/participants/' + encodeURIComponent(person.id))}>
+                      <User className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0"><span className="block truncate">{person.name}</span><span className="block truncate text-xs text-muted-foreground">{[person.committee, person.school].filter(Boolean).join(' · ')}</span></span>
+                    </CommandItem>)}
+                  </CommandGroup>}
+                  {staffMatches.length > 0 && <CommandGroup heading="Staff records">
+                    {staffMatches.map(person => <CommandItem key={person.id} value={`staff-${person.id}`} onSelect={() => openPage('/staff/' + encodeURIComponent(person.id))}>
+                      <Users2 className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0"><span className="block truncate">{person.name}</span><span className="block truncate text-xs text-muted-foreground">{[person.role, person.team].filter(Boolean).join(' · ')}</span></span>
+                    </CommandItem>)}
+                  </CommandGroup>}
+                  {(showPublicResult || showProfileResult) && <CommandGroup heading="Other pages">
+                    {showPublicResult && <CommandItem value="/public" onSelect={() => openPage('/public')}>
+                      <Eye className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" /> Public Sheets
+                    </CommandItem>}
+                    {showProfileResult && (
+                      <CommandItem value="My profile" onSelect={() => openPage('/superior-admin/profile')}>
+                        <User className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" /> My profile
+                      </CommandItem>
+                    )}
+                  </CommandGroup>}
+                </CommandList>
+              </Command>
+            </DialogContent>
+          </Dialog>
           <ThemeToggleButton />
 
-          {/* Enhanced Notification Center */}
+
           {!authSessionLoading && loggedInUser && showNotifications && (
             <NotificationCenter 
               alerts={adminAlerts} 
+              systemNotifications={systemNotifications}
               onMarkBack={handleMarkBack} 
               userRole={userAppRole}
               permissions={permissions}
-              notificationPreferences={{
-                restroomAlerts: true,
-                systemNotifications: !!(userAppRole === 'owner' || (userAppRole === 'admin' && permissions?.canReceiveNotifications)),
-                userActivityAlerts: userAppRole === 'owner',
-                errorNotifications: !!(userAppRole === 'owner' || (userAppRole === 'admin' && permissions?.canReceiveNotifications)),
-                securityAlerts: userAppRole === 'owner'
-              }}
+              notificationPreferences={adminUser?.notificationPreferences}
             />
           )}
 
@@ -272,9 +315,9 @@ export function TopNavbar() {
           ) : loggedInUser ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="rounded-full">
+                <Button variant="ghost" size="icon" aria-label="Open account menu" className="rounded-full">
                   <Avatar className="h-9 w-9">
-                    <AvatarImage src={loggedInUser.photoURL || undefined} alt={loggedInUser.displayName || loggedInUser.email || 'User Avatar'} />
+                    <AvatarImage src={adminUser?.imageUrl || undefined} alt={adminUser?.displayName || loggedInUser.email || 'User Avatar'} />
                     <AvatarFallback>{getAvatarFallback()}</AvatarFallback>
                   </Avatar>
                 </Button>
@@ -282,13 +325,13 @@ export function TopNavbar() {
               <DropdownMenuContent align="end">
                 <DropdownMenuLabel className="font-normal">
                   <div className="flex flex-col space-y-1">
-                    <p className="text-sm font-medium leading-none">{loggedInUser.displayName || 'User'}</p>
+                    <p className="text-sm font-medium leading-none">{adminUser?.displayName || 'User'}</p>
                     <p className="text-xs leading-none text-muted-foreground">{loggedInUser.email}</p>
                   </div>
                 </DropdownMenuLabel>
                 {userAppRole && <DropdownMenuLabel className="text-xs font-semibold text-muted-foreground -mt-1 capitalize">Role: {userAppRole}</DropdownMenuLabel>}
                 <DropdownMenuSeparator />
-                {userAppRole === 'owner' && (
+                {adminUser && (
                   <DropdownMenuItem asChild>
                     <Link href="/superior-admin/profile">
                       <User className="mr-2 h-4 w-4" /><span>My Profile</span>
@@ -297,7 +340,7 @@ export function TopNavbar() {
                 )}
                 <DropdownMenuItem asChild>
                   <Link href="/public">
-                    <Eye className="mr-2 h-4 w-4" /><span>Public View</span>
+                    <Eye className="mr-2 h-4 w-4" /><span>Public Sheets</span>
                   </Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -308,27 +351,14 @@ export function TopNavbar() {
             </DropdownMenu>
           ) : (
             <Button asChild variant="outline">
-              <Link href={`/auth/login?redirect=${pathname}`}>
+              <Link href={`/auth/login?redirect=${encodeURIComponent(pathname)}`}>
                 <LogIn className="mr-2 h-4 w-4" /><span>Sign In</span>
               </Link>
             </Button>
           )}
 
-          <div className="md:hidden">
-            <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
-              <SheetTrigger asChild>
-                <Button variant="ghost" size="icon">
-                  <Menu className="h-6 w-6" />
-                  <span className="sr-only">Open menu</span>
-                </Button>
-              </SheetTrigger>
-              <SheetContent side="right">
-                <div className="flex flex-col space-y-4 pt-6"><NavLinks isMobile /></div>
-              </SheetContent>
-            </Sheet>
-          </div>
         </div>
-      </div>
-    </header>
+      </header>
+    </>
   );
 }

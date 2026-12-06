@@ -64,7 +64,7 @@ export function RestroomTimer({ startTime, thresholdMinutes = 10 }: RestroomTime
     <div className={cn(
       "flex items-center gap-1.5 font-mono text-xs font-bold px-2 py-0.5 rounded-full border transition-colors",
       isWarning 
-        ? "bg-red-50 text-red-600 border-red-200 animate-pulse dark:bg-red-950/30 dark:text-red-400 dark:border-red-800" 
+        ? "bg-red-50 text-red-600 border-red-200 animate-pulse dark:bg-red-950/30 dark:text-red-400 dark:border-red-800"
         : "bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/30 dark:text-amber-400 dark:border-amber-800"
     )}>
       <Timer className="h-3 w-3" />

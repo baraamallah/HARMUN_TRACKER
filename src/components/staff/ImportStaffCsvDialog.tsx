@@ -11,13 +11,12 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { readRosterCsv } from '@/lib/roster-csv';
 import { useToast } from '@/hooks/use-toast';
 import { UploadCloud, AlertTriangle, Info, Loader2, FileText, CheckCircle, XCircle, ArrowRight, Briefcase, Download } from 'lucide-react';
-import { addSystemItems, validateStaffImportData, getDefaultStaffStatusSetting, type StaffImportValidationResult } from '@/lib/actions';
+import { importStaff, validateStaffImportData, type StaffImportValidationResult } from '@/lib/actions';
 import type { StaffMember, StaffAttendanceStatus } from '@/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { db } from '@/lib/firebase';
-import { collection as fsCollection, doc as fsDoc, writeBatch, serverTimestamp, getDoc } from 'firebase/firestore';
 import { v4 as uuidv4 } from 'uuid';
 import { Progress } from '@/components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -115,33 +114,9 @@ export function ImportStaffCsvDialog({ onImportSuccess }: { onImportSuccess?: ()
       const decoder = new TextDecoder('utf-8');
       const text = decoder.decode(buffer);
 
-      const allLines = text.split(/\r\n|\n/);
-      if (allLines.length < 2) {
-        toast({ title: 'Invalid CSV', description: 'CSV must have a header and at least one data row.', variant: 'destructive' });
-        resetState();
-        return;
-      }
-
-      const headerKeys = allLines[0].split(',').map(key => key.trim().toLowerCase().replace(/\s+/g, ''));
-      const requiredHeaders = ['name', 'role'];
-      if (requiredHeaders.some(rh => !headerKeys.includes(rh))) {
-        toast({ title: 'Missing Required Headers', description: `CSV must include: ${requiredHeaders.join(', ')}.`, variant: 'destructive', duration: 8000 });
-        resetState();
-        return;
-      }
-
-      const dataRows = allLines.slice(1).filter(line => line.trim() !== '');
-      const parsedRows: ParsedStaffCsvRow[] = dataRows.map(line => {
-        const values = line.match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g) || [];
-        const cleanedValues = values.map(v => v.replace(/^"|"$/g, '').trim());
-        const record: ParsedStaffCsvRow = {};
-        headerKeys.forEach((header, i) => { record[header] = cleanedValues[i]; });
-        return record;
-      });
-
-      setParsedData(parsedRows);
-
       try {
+        const parsedRows = await readRosterCsv(text, ['name', 'role']);
+        setParsedData(parsedRows);
         const validationData = parsedRows.map(row => ({ name: row.name || '', role: row.role || '', team: row.team || '' }));
         const validation = await validateStaffImportData(validationData);
         setValidationResult(validation);
@@ -161,85 +136,32 @@ export function ImportStaffCsvDialog({ onImportSuccess }: { onImportSuccess?: ()
   const handleImport = () => {
     startTransition(async () => {
       setStep('importing');
-      let addedTeams: string[] = [];
-
-      if (addNews && validationResult) {
-        const itemsToAdd = {
-          newSchools: [],
-          newCommittees: [],
-          newTeams: validationResult.detectedNewTeams,
-        };
-        if (itemsToAdd.newTeams.length > 0) {
-          const result = await addSystemItems(itemsToAdd);
-          if (result.success) {
-            addedTeams = itemsToAdd.newTeams;
-            toast({ title: 'System Updated', description: 'New staff teams added successfully.' });
-          } else {
-            toast({ title: 'System Update Failed', description: result.message, variant: 'destructive' });
-            setStep('preview');
-            return;
-          }
-        }
-      }
-
+      setImportProgress(0);
       try {
-        const defaultStatus = await getDefaultStaffStatusSetting();
-        const batch = writeBatch(db);
-        let importCount = 0;
-        let skippedMissing = 0;
-        let skippedExisting = 0;
-
-        for (const [index, row] of parsedData.entries()) {
+        const rows = parsedData.flatMap(row => {
           const name = row.name?.trim();
           const role = row.role?.trim();
-
-          if (!name || !role) {
-            skippedMissing++;
-            continue;
-          }
-
-          let id = row.id?.trim();
-          if (id) {
-            const docSnap = await getDoc(fsDoc(db, 'staff_members', id));
-            if (docSnap.exists()) {
-              skippedExisting++;
-              continue;
-            }
-          } else {
-            id = uuidv4();
-          }
-
-          const newStaff: Omit<StaffMember, 'id'> = {
-            name, role,
-            department: row.department?.trim() || '',
-            team: row.team?.trim() || '',
-            email: row.email?.trim() || '',
-            phone: row.phone?.trim() || '',
-            contactInfo: (row.contactinfo || '').trim(),
-            notes: row.notes?.trim() || '',
-            status: defaultStatus,
-            imageUrl: `https://placehold.co/40x40.png?text=${(name || 'S').substring(0,2).toUpperCase()}`,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          };
-          batch.set(fsDoc(db, 'staff_members', id), newStaff);
-          importCount++;
-          setImportProgress(((index + 1) / parsedData.length) * 100);
-        }
-
-        await batch.commit();
-        setSummary({ 
-          importedCount: importCount, 
-          skippedMissingFields: skippedMissing, 
-          skippedExistingId: skippedExisting, 
-          skippedMalformedLines: parsedData.filter(r => !r.name || !r.role).length - skippedMissing, // Approximation
-          addedTeams,
+          if (!name || !role) return [];
+          return [{
+            id: row.id?.trim() || uuidv4(), name, role, department: row.department?.trim() || '',
+            team: row.team?.trim() || '', email: row.email?.trim() || '', phone: row.phone?.trim() || '',
+            contactInfo: row.contactinfo?.trim() || '', notes: row.notes?.trim() || '',
+          }];
+        });
+        const imported = rows.length ? await importStaff(rows, addNews) : 0;
+        setImportProgress(100);
+        setSummary({
+          importedCount: imported,
+          skippedMissingFields: parsedData.length - rows.length,
+          skippedExistingId: rows.length - imported,
+          skippedMalformedLines: 0,
+          addedTeams: addNews ? validationResult?.detectedNewTeams ?? [] : [],
         });
         setStep('complete');
         onImportSuccess?.();
-      } catch (error: any) {
-        toast({ title: 'Import Failed', description: error.message, variant: 'destructive' });
-        resetState();
+      } catch (error) {
+        toast({ title: 'Import failed', description: error instanceof Error ? error.message : 'Could not import this CSV.', variant: 'destructive' });
+        setStep('preview');
       }
     });
   };

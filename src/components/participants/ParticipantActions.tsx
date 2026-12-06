@@ -33,12 +33,10 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-// Removed: import { deleteParticipant } from '@/lib/actions'; 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { setParticipantAttendance, deleteRosterEntries } from '@/lib/actions';
 import { useAuth } from '@/hooks/use-auth';
-import { db } from '@/lib/firebase';
-import { doc, updateDoc, serverTimestamp, deleteDoc } from 'firebase/firestore'; // Added deleteDoc
 
 interface ParticipantActionsProps {
   participant: Participant;
@@ -47,7 +45,7 @@ interface ParticipantActionsProps {
 
 export function ParticipantActions({ participant, onEdit }: ParticipantActionsProps) {
   const { toast } = useToast();
-  const { staffMember, userAppRole, permissions } = useAuth();
+  const { userAppRole, permissions } = useAuth();
   const router = useRouter();
   const [isUpdatingStatus, startStatusUpdateTransition] = useTransition();
   const [isDeleting, startDeleteTransition] = useTransition();
@@ -56,13 +54,7 @@ export function ParticipantActions({ participant, onEdit }: ParticipantActionsPr
   const handleMarkAttendanceClientSide = async (status: AttendanceStatus) => {
     startStatusUpdateTransition(async () => {
       try {
-        const participantRef = doc(db, 'participants', participant.id);
-        const updates: Record<string, any> = { 
-          status, 
-          updatedAt: serverTimestamp(),
-          restroomBreakStartTime: status === 'Restroom Break' ? serverTimestamp() : null
-        };
-        await updateDoc(participantRef, updates);
+        await setParticipantAttendance([participant.id], status, 'status', participant.day);
         toast({
           title: 'Attendance Updated',
           description: `${participant.name}'s status set to ${status}.`,
@@ -82,8 +74,7 @@ export function ParticipantActions({ participant, onEdit }: ParticipantActionsPr
   const handleDeleteClientSide = async () => {
     startDeleteTransition(async () => {
       try {
-        const participantRef = doc(db, 'participants', participant.id);
-        await deleteDoc(participantRef);
+        await deleteRosterEntries('participants', [participant.id]);
         toast({
           title: 'Participant Deleted',
           description: `${participant.name} has been removed.`,
@@ -131,7 +122,7 @@ export function ParticipantActions({ participant, onEdit }: ParticipantActionsPr
           <DropdownMenuLabel>Actions for {participant.name}</DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger disabled={isUpdatingStatus || isDeleting || !(userAppRole === 'owner' || userAppRole === 'admin' || staffMember?.permissions?.canEditParticipantStatus)}>
+            <DropdownMenuSubTrigger disabled={isUpdatingStatus || isDeleting || !(userAppRole === 'owner' || userAppRole === 'admin')}>
               <ChevronDown className="mr-2 h-4 w-4" />
               <span>Mark Attendance</span>
             </DropdownMenuSubTrigger>
@@ -152,7 +143,7 @@ export function ParticipantActions({ participant, onEdit }: ParticipantActionsPr
             </DropdownMenuPortal>
           </DropdownMenuSub>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => onEdit(participant)} disabled={isUpdatingStatus || isDeleting || !(userAppRole === 'owner' || (userAppRole === 'admin' && permissions?.canEditParticipants) || staffMember?.permissions?.canEditParticipants)}>
+          <DropdownMenuItem onClick={() => onEdit(participant)} disabled={isUpdatingStatus || isDeleting || !(userAppRole === 'owner' || (userAppRole === 'admin' && permissions?.canEditParticipants))}>
             <Edit3 className="mr-2 h-4 w-4" />
             Edit Details
           </DropdownMenuItem>

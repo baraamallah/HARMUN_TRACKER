@@ -1,3 +1,5 @@
+> Historical documentation for the retired Firebase app. See [README.md](README.md) for Supabase setup and verification.
+
 # Testing Guide: Filtering Fixes
 
 ## Overview

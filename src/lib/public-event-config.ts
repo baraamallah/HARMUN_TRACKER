@@ -4,16 +4,18 @@
  *
  * Add your images to: public/images/
  */
+const eventLogoPath = '/images/HARMUN-crest-white.png';
+
 export const PUBLIC_EVENT_CONFIG = {
   /** Event logo – shown in header and footer */
-  eventLogoPath: '/images/HARMUN.png',
+  eventLogoPath,
   /** Set to true when you've added hero images to public/images/ */
   showHeroImages: true,
   /** 3 hero images – displayed in a row above the content */
   heroImagePaths: [
     '/images/RHTI.png',
     '/images/RHHS.png',
-    '/images/HARMUN.png',
+    eventLogoPath,
   ],
   brandName: 'MUN Attendance Tracker',
   reservedRightsText: 'All rights reserved.',

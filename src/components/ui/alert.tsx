@@ -4,7 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const alertVariants = cva(
-  "relative w-full rounded-lg border p-4 [&>svg~*]:pl-7 [&>svg+div]:translate-y-[-3px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg]:text-foreground",
+  "w-full min-w-0 rounded-lg border p-4 [overflow-wrap:anywhere] has-[>svg:first-child]:grid has-[>svg:first-child]:grid-cols-[1.25rem_minmax(0,1fr)] has-[>svg:first-child]:gap-x-2 [&>svg:first-child]:col-start-1 [&>svg:first-child]:row-start-1 [&>svg:first-child]:size-5 [&>svg:first-child]:self-start [&>svg~*]:col-start-2 [&>svg]:text-foreground",
   {
     variants: {
       variant: {
@@ -38,7 +38,7 @@ const AlertTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <h5
     ref={ref}
-    className={cn("mb-1 font-medium leading-none tracking-tight", className)}
+    className={cn("mb-1 font-medium leading-5 tracking-tight", className)}
     {...props}
   />
 ))

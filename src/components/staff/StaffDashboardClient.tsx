@@ -3,7 +3,7 @@
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/use-auth';
-import { PlusCircle, Loader2, Users2 as UsersIcon, Layers, Trash2, Filter, Calendar, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { PlusCircle, Loader2, Users2 as UsersIcon, Layers, Trash2, Filter, Calendar, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Search, UserCheck, UserX, Coffee, Download, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -34,29 +34,30 @@ import {
 import { StaffMemberTable } from '@/components/staff/StaffMemberTable';
 import { StaffMemberForm } from '@/components/staff/StaffMemberForm';
 import type { StaffMember, StaffVisibleColumns, StaffAttendanceStatus } from '@/types';
-import { getStaffMembers, getCurrentConferenceDay } from '@/lib/actions';
 import { useDebounce } from '@/hooks/use-debounce';
 import { useToast } from '@/hooks/use-toast';
 import { ImportStaffCsvDialog } from '@/components/staff/ImportStaffCsvDialog';
 import { ExportStaffCsvButton } from '@/components/staff/ExportStaffCsvButton';
 import { ExportStaffExcelButton } from '@/components/staff/ExportStaffExcelButton';
-import { writeBatch, doc, serverTimestamp, query, collection, onSnapshot, orderBy, limit } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
 import { STAFF_BULK_STATUS_OPTIONS, ALL_STAFF_STATUS_FILTER_OPTIONS } from '@/lib/constants';
-import { transformStaffDoc } from '@/lib/client-transformers';
+import { PageHeader, MetricGrid, LiveStatus, Pagination } from '@/components/dashboard/Workspace';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useConferenceSettings } from '@/hooks/use-conference-settings';
+import { useStaffRoster } from '@/hooks/use-live-collection';
+import { useLiveData } from '@/hooks/use-live-data';
+import { setStaffAttendance, deleteRosterEntries, getSystemStaffTeams } from '@/lib/actions';
+import { filterStaffDirectory, safePage } from '@/lib/dashboard-filters';
 
-interface StaffDashboardClientProps {
-    initialStaffMembers: StaffMember[];
-    systemStaffTeams: string[];
-}
 
-export function StaffDashboardClient({ initialStaffMembers, systemStaffTeams }: StaffDashboardClientProps) {
+export function StaffDashboardClient() {
+  const teams = useLiveData(getSystemStaffTeams, 'workspace');
+  const systemStaffTeams = ['All Teams', ...(teams.data ?? [])];
+
   const router = useRouter();
   const { toast } = useToast();
   const { loggedInUser: user, permissions, authSessionLoading: isAuthLoading } = useAuth();
   
-  const [staffMembers, setStaffMembers] = React.useState<StaffMember[]>(initialStaffMembers);
-  const [isLoading, setIsLoading] = React.useState(true);
+
 
   const [searchTerm, setSearchTerm] = React.useState('');
   const [quickStatusFilter, setQuickStatusFilter] = React.useState<StaffAttendanceStatus | 'All' | 'Others'>('All');
@@ -65,7 +66,11 @@ export function StaffDashboardClient({ initialStaffMembers, systemStaffTeams }: 
   const [isStaffFormOpen, setIsStaffFormOpen] = React.useState(false);
   const [staffToEdit, setStaffToEdit] = React.useState<StaffMember | null>(null);
 
-  const debouncedSearchTerm = useDebounce(searchTerm, 300);
+  const debouncedSearchTerm = useDebounce(searchTerm, 150);
+  const live = useStaffRoster(!isAuthLoading && !!user);
+  const isLoading = live.loading;
+  const staffMembers = React.useMemo(() => filterStaffDirectory(live.items, debouncedSearchTerm, selectedTeamFilter), [live.items, debouncedSearchTerm, selectedTeamFilter]);
+  const fetchData = live.refresh;
 
   const [visibleColumns, setVisibleColumns] = React.useState<StaffVisibleColumns>({
     selection: true, avatar: true, name: true, role: true, department: true,
@@ -87,105 +92,16 @@ export function StaffDashboardClient({ initialStaffMembers, systemStaffTeams }: 
     }
   }, [isAuthLoading, user, router]);
   
-  const fetchData = React.useCallback(async () => {
-    if (isAuthLoading || !user) return;
-
-    setIsLoading(true);
-    try {
-        const statusToFetch = quickStatusFilter === 'Others' ? 'All' : quickStatusFilter;
-        const fetchedStaff = await getStaffMembers({
-            team: selectedTeamFilter,
-            status: statusToFetch,
-            searchTerm: debouncedSearchTerm,
-        });
-        setStaffMembers(fetchedStaff);
-    } catch (error: any) {
-        console.error("Failed to fetch filtered staff data:", error);
-        toast({ title: "Error", description: error.message || "Could not load staff members.", variant: "destructive"});
-    } finally {
-        setIsLoading(false);
-    }
-  }, [selectedTeamFilter, quickStatusFilter, debouncedSearchTerm, toast, isAuthLoading, user]);
-
-  React.useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  // Real-time listener for auto-refresh
-  const fetchDataRef = React.useRef(fetchData);
-  React.useEffect(() => {
-    fetchDataRef.current = fetchData;
-  }, [fetchData]);
-
-  React.useEffect(() => {
-    if (isAuthLoading || !user) return;
-
-    const staffRef = collection(db, 'staff_members');
-    // Listen to most recently updated staff members
-    const q = query(staffRef, orderBy('updatedAt', 'desc'), limit(50));
-
-    let isFirstSnapshot = true;
-
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        if (isFirstSnapshot) {
-          isFirstSnapshot = false;
-          return;
-        }
-
-        const changes = snapshot.docChanges();
-        if (changes.length > 0 && !snapshot.metadata.hasPendingWrites) {
-          console.log('Atomic staff update(s) detected:', changes.length);
-          
-          setStaffMembers(prev => {
-            let next = [...prev];
-            let needsSort = false;
-
-            changes.forEach(change => {
-              const transformed = transformStaffDoc(change.doc.id, change.doc.data());
-              
-              if (change.type === 'added') {
-                if (!next.find(s => s.id === transformed.id)) {
-                  next.push(transformed);
-                  needsSort = true;
-                }
-              } else if (change.type === 'modified') {
-                const index = next.findIndex(s => s.id === transformed.id);
-                if (index > -1) {
-                  next[index] = transformed;
-                } else {
-                  next.push(transformed);
-                  needsSort = true;
-                }
-              } else if (change.type === 'removed') {
-                next = next.filter(s => s.id !== transformed.id);
-              }
-            });
-
-            if (needsSort) {
-              return next.sort((a, b) => a.name.localeCompare(b.name));
-            }
-            return next;
-          });
-        }
-      },
-      (error) => {
-        console.error('Staff real-time listener error:', error);
-      }
-    );
-
-    return () => unsubscribe();
-  }, [isAuthLoading, user]);
-
   // Client-side Others filter
   const filteredStaffMembers = React.useMemo(() => {
-    if (quickStatusFilter !== 'Others') return staffMembers;
-    return staffMembers.filter(s => s.status === 'On Break' || s.status === 'Away');
+    if (quickStatusFilter === 'All') return staffMembers;
+    return staffMembers.filter(s => quickStatusFilter === 'Others' ? s.status === 'On Break' || s.status === 'Away' : s.status === quickStatusFilter);
   }, [staffMembers, quickStatusFilter]);
 
   // Pagination calculation
-  const totalPages = Math.ceil(filteredStaffMembers.length / pageSize);
+  const totalPages = Math.max(1, Math.ceil(filteredStaffMembers.length / pageSize));
+  React.useEffect(() => { setCurrentPage(page => safePage(page, filteredStaffMembers.length, pageSize)); }, [filteredStaffMembers.length, pageSize]);
+  React.useEffect(() => { setSelectedStaffMemberIds(ids => ids.filter(id => filteredStaffMembers.some(p => p.id === id))); }, [filteredStaffMembers]);
   const displayedStaffMembers = React.useMemo(() => {
     const startIndex = (currentPage - 1) * pageSize;
     const endIndex = startIndex + pageSize;
@@ -197,19 +113,7 @@ export function StaffDashboardClient({ initialStaffMembers, systemStaffTeams }: 
     setCurrentPage(1);
   }, [debouncedSearchTerm, selectedTeamFilter, quickStatusFilter, pageSize]);
 
-  // Fetch current conference day on mount (for consistency with dashboard)
-  const [currentDay, setCurrentDay] = React.useState<'day1' | 'day2'>('day1');
-  React.useEffect(() => {
-    const fetchCurrentDay = async () => {
-      try {
-        const day = await getCurrentConferenceDay();
-        setCurrentDay(day);
-      } catch (error) {
-        console.error('Error fetching current conference day:', error);
-      }
-    };
-    fetchCurrentDay();
-  }, []);
+  const { currentDay } = useConferenceSettings();
 
   // Calculate staff stats
   const staffStats = React.useMemo(() => {
@@ -246,11 +150,8 @@ export function StaffDashboardClient({ initialStaffMembers, systemStaffTeams }: 
     if (selectedStaffMemberIds.length === 0) return;
     setIsBulkUpdating(true);
     try {
-      const batch = writeBatch(db);
-      selectedStaffMemberIds.forEach(id => {
-        batch.update(doc(db, "staff_members", id), { status, updatedAt: serverTimestamp() });
-      });
-      await batch.commit();
+      await setStaffAttendance(selectedStaffMemberIds, status, 'status', live.items[0]?.day ?? currentDay);
+      fetchData();
       toast({ title: "Bulk Update Successful", description: `${selectedStaffMemberIds.length} staff member(s) updated to ${status}.` });
       fetchData();
       setSelectedStaffMemberIds([]);
@@ -271,11 +172,8 @@ export function StaffDashboardClient({ initialStaffMembers, systemStaffTeams }: 
     if (selectedStaffMemberIds.length === 0) return;
     setIsBulkDeleting(true);
     try {
-      const batch = writeBatch(db);
-      selectedStaffMemberIds.forEach(id => {
-        batch.delete(doc(db, "staff_members", id));
-      });
-      await batch.commit();
+      await deleteRosterEntries('staff_members', selectedStaffMemberIds);
+      fetchData();
       toast({ title: "Bulk Delete Successful", description: `${selectedStaffMemberIds.length} staff member(s) deleted.` });
       fetchData();
       setSelectedStaffMemberIds([]);
@@ -342,7 +240,7 @@ export function StaffDashboardClient({ initialStaffMembers, systemStaffTeams }: 
               </span>
             </div>
           </div>
-          <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4">
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 sm:gap-4">
             <div>
               <div className="text-xs sm:text-sm text-muted-foreground mb-1">Staff Status</div>
               <div className="flex gap-3 sm:gap-4">
@@ -435,7 +333,7 @@ export function StaffDashboardClient({ initialStaffMembers, systemStaffTeams }: 
 
       {/* Pagination Controls */}
       {!isLoading && filteredStaffMembers.length > 0 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-2 py-4 border-t bg-muted/20 rounded-xl">
+        <div className="flex flex-col md:flex-row md:flex-wrap items-center justify-between gap-4 px-2 py-4 border-t bg-muted/20 rounded-xl">
           <div className="flex items-center gap-2 order-2 sm:order-1">
             <span className="text-xs sm:text-sm text-muted-foreground font-medium">
               Showing <span className="text-foreground font-bold">{((currentPage - 1) * pageSize) + 1}</span> to <span className="text-foreground font-bold">{Math.min(currentPage * pageSize, filteredStaffMembers.length)}</span> of <span className="text-foreground font-bold">{filteredStaffMembers.length}</span>
@@ -445,7 +343,7 @@ export function StaffDashboardClient({ initialStaffMembers, systemStaffTeams }: 
             <div className="flex items-center gap-2">
               <span className="text-xs text-muted-foreground font-bold uppercase tracking-wider hidden xs:inline">Lines:</span>
               <Select value={pageSize.toString()} onValueChange={(val) => setPageSize(Number(val))}>
-                <SelectTrigger className="w-[70px] h-8 text-xs font-bold border-2">
+                <SelectTrigger className="w-[70px] min-h-8 text-xs font-bold border-2">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

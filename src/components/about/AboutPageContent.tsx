@@ -50,25 +50,25 @@ export function AboutPageContent() {
     return (
         <div className="max-w-6xl mx-auto space-y-8">
             {/* Hero Section */}
-            <div className="text-center space-y-4 py-8">
+            <div className="space-y-4 py-2">
                 <Badge variant="outline" className="mb-4">
                     <Award className="mr-2 h-3 w-3" />
                     Model United Nations Conference
                 </Badge>
-                <h1 className="text-4xl md:text-5xl font-bold tracking-tight">
+                <h1 className="page-title">
                     HARMUN Attendance Tracker
                 </h1>
-                <p className="text-2xl font-medium text-foreground max-w-3xl mx-auto mt-6 mb-2">
+                <p className="text-lg font-medium text-foreground max-w-3xl">
                     HARMUN is the official Model United Nations (MUN) conference organized by Rafic Hariri High School.
                 </p>
-                <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
+                <p className="page-description">
                     Empowering delegates through technology and innovation in Model United Nations conferences
                 </p>
             </div>
 
             {/* Conference Info Cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <Card className="border-2 hover:border-primary/50 transition-colors">
+                <Card className="border hover:border-primary/50 transition-colors">
                     <CardHeader>
                         <Calendar className="h-8 w-8 text-primary mb-2" />
                         <CardTitle>Conference Dates</CardTitle>
@@ -83,7 +83,7 @@ export function AboutPageContent() {
                     </CardContent>
                 </Card>
 
-                <Card className="border-2 hover:border-primary/50 transition-colors">
+                <Card className="border hover:border-primary/50 transition-colors">
                     <CardHeader>
                         <MapPin className="h-8 w-8 text-primary mb-2" />
                         <CardTitle>Location</CardTitle>
@@ -98,7 +98,7 @@ export function AboutPageContent() {
                     </CardContent>
                 </Card>
 
-                <Card className="border-2 hover:border-primary/50 transition-colors">
+                <Card className="border hover:border-primary/50 transition-colors">
                     <CardHeader>
                         <Users className="h-8 w-8 text-primary mb-2" />
                         <CardTitle>Participants</CardTitle>

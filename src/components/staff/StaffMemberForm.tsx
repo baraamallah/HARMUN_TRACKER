@@ -4,7 +4,8 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import * as z from 'zod';
-import type { StaffMember, StaffAttendanceStatus } from '@/types';
+import { staffMemberFormSchema } from '@/lib/form-schemas';
+import type { StaffMember } from '@/types';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -34,25 +35,11 @@ import {
 } from '@/components/ui/select';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useToast } from '@/hooks/use-toast';
-import { useEffect, useTransition, useState } from 'react';
-import { db } from '@/lib/firebase';
-import { collection, addDoc, doc, updateDoc, serverTimestamp } from 'firebase/firestore';
-import { getDefaultStaffStatusSetting } from '@/lib/actions';
+import { useEffect, useState } from 'react';
+import { saveStaff } from '@/lib/actions';
 import { getGoogleDriveImageSrc } from '@/lib/utils';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Link as LinkIcon } from 'lucide-react';
-
-const staffMemberFormSchema = z.object({
-  name: z.string().min(2, 'Name must be at least 2 characters.').max(50, 'Name must be at most 50 characters.'),
-  role: z.string().min(2, 'Role is required.').max(50, 'Role must be at most 50 characters.'),
-  department: z.string().max(50, 'Department must be at most 50 characters.').optional().default(''),
-  team: z.string().optional().default(''),
-  email: z.string().email({ message: "Please enter a valid email." }).optional().or(z.literal('')),
-  phone: z.string().max(25, 'Phone number seems too long.').optional().or(z.literal('')),
-  contactInfo: z.string().max(100, 'Other contact info must be at most 100 characters.').optional().default(''),
-  imageUrl: z.string().url({ message: "Please enter a valid URL." }).optional().or(z.literal('')),
-  notes: z.string().max(1000, 'Notes must be at most 1000 characters.').optional().default(''),
-});
 
 type StaffMemberFormData = z.infer<typeof staffMemberFormSchema>;
 
@@ -75,22 +62,10 @@ export function StaffMemberForm({
   staffTeams = [],
 }: StaffMemberFormProps) {
   const { toast } = useToast();
-  const [isPending, startTransition] = useTransition();
-  const [defaultStatus, setDefaultStatus] = useState<StaffAttendanceStatus>('Off Duty');
+  const [isPending, setIsPending] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (isOpen && !staffMemberToEdit) {
-      getDefaultStaffStatusSetting().then(fetchedStatus => {
-        setDefaultStatus(fetchedStatus);
-      }).catch(err => {
-        console.error("Error fetching default staff status for StaffMemberForm:", err);
-      });
-    }
-  }, [isOpen, staffMemberToEdit]);
-
-
-  const form = useForm<StaffMemberFormData>({
+  const form = useForm<z.input<typeof staffMemberFormSchema>, unknown, StaffMemberFormData>({
     resolver: zodResolver(staffMemberFormSchema),
     defaultValues: {
       name: '', role: '', department: '', team: '', email: '',
@@ -134,43 +109,19 @@ export function StaffMemberForm({
     }
   }, [currentImageUrl, imagePreview]);
 
-  const onSubmit = (data: StaffMemberFormData) => {
-    startTransition(async () => {
-      try {
-        const submissionData: any = {
-          name: data.name.trim(),
-          role: data.role.trim(),
+  const onSubmit = async (data: StaffMemberFormData) => {
+    if (isPending) return;
+    setIsPending(true);
+    try {
+        await saveStaff({
+          name: data.name.trim(), role: data.role.trim(),
           department: data.department?.trim() || '',
           team: data.team === UNASSIGNED_TEAM_VALUE ? '' : data.team?.trim() || '',
-          email: data.email?.trim() || '',
-          phone: data.phone?.trim() || '',
-          contactInfo: data.contactInfo?.trim() || '',
-          notes: data.notes?.trim() || '',
-          updatedAt: serverTimestamp(),
-        };
-        
-        const formImageUrl = data.imageUrl?.trim();
-        if (!formImageUrl) {
-          const nameInitial = (data.name.trim() || 'S').substring(0, 2).toUpperCase();
-          submissionData.imageUrl = `https://placehold.co/40x40.png?text=${nameInitial}`;
-        } else {
-          submissionData.imageUrl = formImageUrl;
-        }
-
-        if (staffMemberToEdit) {
-          const staffMemberRef = doc(db, 'staff_members', staffMemberToEdit.id);
-          submissionData.status = staffMemberToEdit.status;
-          await updateDoc(staffMemberRef, submissionData);
-          toast({ title: 'Staff Member Updated', description: `${data.name} has been updated.` });
-        } else {
-          const newStaffMemberData = {
-            ...submissionData,
-            status: defaultStatus,
-            createdAt: serverTimestamp(),
-          };
-          await addDoc(collection(db, 'staff_members'), newStaffMemberData);
-          toast({ title: 'Staff Member Added', description: `${data.name} has been added.` });
-        }
+          email: data.email?.trim() || '', phone: data.phone?.trim() || '',
+          contactInfo: data.contactInfo?.trim() || '', notes: data.notes?.trim() || '',
+          imageUrl: data.imageUrl?.trim() || '',
+        }, staffMemberToEdit?.id);
+        toast({ title: staffMemberToEdit ? 'Staff member updated' : 'Staff member added', description: data.name });
         onOpenChange(false);
         onFormSubmitSuccess?.();
       } catch (error: any) {
@@ -180,8 +131,9 @@ export function StaffMemberForm({
           description: error.message || `Failed to ${staffMemberToEdit ? 'update' : 'add'} staff member.`,
           variant: 'destructive',
         });
+      } finally {
+        setIsPending(false);
       }
-    });
   };
 
   const handleDialogClose = () => {
@@ -207,6 +159,9 @@ export function StaffMemberForm({
           <DialogDescription>
             {staffMemberToEdit ? 'Update the details of the staff member.' : 'Enter the details for the new staff member.'}
           </DialogDescription>
+          <p className="text-sm text-muted-foreground">
+            Share the <a className="text-primary underline underline-offset-4" href="/privacy" target="_blank" rel="noopener noreferrer">privacy notice (opens in a new tab)</a> with the person whose details you enter. Keep medical information out of notes.
+          </p>
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4 py-4 max-h-[70vh] overflow-y-auto pr-2">

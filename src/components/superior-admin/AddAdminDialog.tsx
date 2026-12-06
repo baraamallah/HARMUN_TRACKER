@@ -1,541 +1,210 @@
 'use client';
 
-import React, { useState, useTransition, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
-import * as z from 'zod';
+import type { input, output } from 'zod';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from '@/components/ui/form';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useLiveData } from '@/hooks/use-live-data';
 import { useToast } from '@/hooks/use-toast';
-import { db } from '@/lib/firebase';
-import { doc, getDoc, setDoc, updateDoc, query, collection, where, getDocs, serverTimestamp } from 'firebase/firestore';
-import type { AdminManagedUser } from '@/types';
-import { Checkbox } from '../ui/checkbox';
-import { Separator } from '../ui/separator';
-import { Users, Users2, ShieldAlert } from 'lucide-react';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { assignAccountRole, provisionStaffAccount } from '@/lib/accounts';
 import { getSystemCommittees } from '@/lib/actions';
+import { enabledPermissionLabels, permissionGroups, roleLabels } from '@/lib/admin-access';
+import { initialStaffPasswordSchema, workspaceAccountSchema } from '@/lib/form-schemas';
+import { cn } from '@/lib/utils';
+import type { AdminManagedUser } from '@/types';
 
-const USERS_COLLECTION = 'users';
+const wizardSchema = workspaceAccountSchema.safeExtend({ password: initialStaffPasswordSchema.optional() });
+type AccountInput = input<typeof wizardSchema>;
+type AccountValues = output<typeof wizardSchema>;
 
-const addAdminSchema = z.object({
-  email: z.string().email({ message: 'Invalid email address.' }),
-  displayName: z.string().optional(),
-  authUid: z.string().min(1, { message: 'Firebase Auth UID is required.' }),
-  role: z.enum(['admin', 'session_manager']).default('admin'),
-  defaultCommittee: z.string().optional(),
-  canAccessSuperiorAdmin: z.boolean().default(false),
-  permissions: z.object({
-    canEditParticipants: z.boolean().default(false),
-    canDeleteParticipants: z.boolean().default(false),
-    canCreateStaff: z.boolean().default(false),
-    canEditStaff: z.boolean().default(false),
-    canDeleteStaff: z.boolean().default(false),
-    canAccessAnalytics: z.boolean().default(false),
-    canManageQRCodes: z.boolean().default(false),
-    canReceiveNotifications: z.boolean().default(false),
-    canAccessLogs: z.boolean().default(false),
-    canExportData: z.boolean().default(false),
-    canManageSessions: z.boolean().default(false),
-    canViewSystemStatus: z.boolean().default(false),
-  }).default({}),
-});
-
-type AddAdminFormData = z.infer<typeof addAdminSchema>;
+const steps = ['Account', 'Role and permissions', 'Review'] as const;
+const managerPermissions = [{ label: 'Notifications', options: [['canReceiveNotifications', 'Receive workspace alerts']] }] as const;
 
 interface AddAdminDialogProps {
-  isOpen: boolean;
-  onOpenChange: (isOpen: boolean) => void;
-  adminToEdit?: AdminManagedUser | null;
-  onAdminAdded?: () => void;
+  adminToEdit: AdminManagedUser | null;
+  existingEmails: string[];
+  onClose: () => void;
+  onSaved: () => void;
+  onCloseAutoFocus: (event: Event) => void;
 }
 
-export function AddAdminDialog({ isOpen, onOpenChange, adminToEdit, onAdminAdded }: AddAdminDialogProps) {
-  const [isPending, startTransition] = useTransition();
+export function AddAdminDialog({ adminToEdit, existingEmails, onClose, onSaved, onCloseAutoFocus }: AddAdminDialogProps) {
+  const [step, setStep] = useState(0);
+  const [open, setOpen] = useState(true);
+  const [saveError, setSaveError] = useState('');
+  const saving = useRef(false);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
   const { toast } = useToast();
-  const [committees, setCommittees] = useState<string[]>([]);
-
-  useEffect(() => {
-    async function fetchCommittees() {
-      try {
-        const committeeList = await getSystemCommittees();
-        setCommittees(committeeList);
-      } catch (error) {
-        console.error("Error fetching committees:", error);
-      }
-    }
-    fetchCommittees();
-  }, []);
-
-  const form = useForm<AddAdminFormData>({
-    resolver: zodResolver(addAdminSchema),
+  const form = useForm<AccountInput, unknown, AccountValues>({
+    resolver: zodResolver(wizardSchema),
     defaultValues: {
-      email: '',
-      displayName: '',
-      authUid: '',
-      role: 'admin',
-      defaultCommittee: '',
-      canAccessSuperiorAdmin: false,
-      permissions: {
-        canEditParticipants: false,
-        canDeleteParticipants: false,
-        canCreateStaff: false,
-        canEditStaff: false,
-        canDeleteStaff: false,
-        canAccessAnalytics: false,
-        canManageQRCodes: false,
-        canReceiveNotifications: false,
-        canAccessLogs: false,
-        canExportData: false,
-        canManageSessions: false,
-        canViewSystemStatus: false,
-      },
+      email: adminToEdit?.email ?? '',
+      password: adminToEdit ? undefined : '',
+      displayName: adminToEdit?.displayName ?? '',
+      role: adminToEdit?.role === 'session_manager' ? 'session_manager' : 'admin',
+      defaultCommittee: adminToEdit?.defaultCommittee ?? '',
+      permissions: adminToEdit?.role === 'session_manager'
+        ? { canReceiveNotifications: adminToEdit.permissions?.canReceiveNotifications ?? false }
+        : adminToEdit?.permissions ?? {},
     },
   });
-  
+  const { formState: { errors, isSubmitting }, register, setValue, watch } = form;
+  const role = watch('role') ?? 'admin';
+  const committee = watch('defaultCommittee');
+  const permissions = watch('permissions');
+  const isManager = role === 'session_manager';
+  const committees = useLiveData(getSystemCommittees, 'workspace', isManager && step === 1);
+  const reviewPermissions = enabledPermissionLabels({
+    role, permissions: workspaceAccountSchema.shape.permissions.parse(permissions),
+  });
+
   useEffect(() => {
-    if (isOpen) {
+    if (step > 0) stepHeading.current?.focus();
+  }, [step]);
+
+  function close() {
+    if (!saving.current) setOpen(false);
+  }
+
+  async function save(values: AccountValues) {
+    if (saving.current) return;
+    saving.current = true;
+    setSaveError('');
+    try {
+      const nextPermissions = values.role === 'session_manager'
+        ? { ...workspaceAccountSchema.shape.permissions.parse({}), canReceiveNotifications: values.permissions.canReceiveNotifications }
+        : values.permissions;
+      const { password, ...account } = values;
+      const access = { ...account, permissions: nextPermissions };
       if (adminToEdit) {
-        form.reset({
-          email: adminToEdit.email,
-          displayName: adminToEdit.displayName || '',
-          authUid: adminToEdit.id,
-          role: (adminToEdit.role as 'admin' | 'session_manager') || 'admin',
-          defaultCommittee: adminToEdit.defaultCommittee || '',
-          canAccessSuperiorAdmin: adminToEdit.canAccessSuperiorAdmin || false,
-          permissions: {
-            canEditParticipants: adminToEdit.permissions?.canEditParticipants || false,
-            canDeleteParticipants: adminToEdit.permissions?.canDeleteParticipants || false,
-            canCreateStaff: adminToEdit.permissions?.canCreateStaff || false,
-            canEditStaff: adminToEdit.permissions?.canEditStaff || false,
-            canDeleteStaff: adminToEdit.permissions?.canDeleteStaff || false,
-            canAccessAnalytics: adminToEdit.permissions?.canAccessAnalytics || false,
-            canManageQRCodes: adminToEdit.permissions?.canManageQRCodes || false,
-            canReceiveNotifications: adminToEdit.permissions?.canReceiveNotifications || false,
-            canAccessLogs: adminToEdit.permissions?.canAccessLogs || false,
-            canExportData: adminToEdit.permissions?.canExportData || false,
-            canManageSessions: adminToEdit.permissions?.canManageSessions || false,
-            canViewSystemStatus: adminToEdit.permissions?.canViewSystemStatus || false,
-          },
-        });
+        await assignAccountRole({ ...access, authUid: adminToEdit.id });
+      } else if (password) {
+        await provisionStaffAccount({ ...access, password });
       } else {
-        form.reset({
-          email: '',
-          displayName: '',
-          authUid: '',
-          role: 'admin',
-          defaultCommittee: '',
-          canAccessSuperiorAdmin: false,
-          permissions: {
-            canEditParticipants: false,
-            canDeleteParticipants: false,
-            canCreateStaff: false,
-            canEditStaff: false,
-            canDeleteStaff: false,
-            canAccessAnalytics: false,
-            canManageQRCodes: false,
-            canReceiveNotifications: false,
-            canAccessLogs: false,
-            canExportData: false,
-            canManageSessions: false,
-            canViewSystemStatus: false,
-          },
-        });
+        setStep(0);
+        form.setError('password', { message: 'Enter an initial password.' });
+        return;
       }
+      onSaved();
+      setOpen(false);
+      toast({ title: adminToEdit ? 'Workspace access updated' : 'Staff account created', description: values.email });
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Could not save workspace access. Try again.');
+    } finally {
+      saving.current = false;
     }
-  }, [adminToEdit, isOpen, form]);
+  }
 
-  const onSubmit = (data: AddAdminFormData) => {
-    startTransition(async () => {
-      const { email, displayName, authUid, role, defaultCommittee, canAccessSuperiorAdmin, permissions } = data;
-      if (!email || !authUid) {
-        toast({ title: 'Error', description: 'Email and Auth UID are required.', variant: 'destructive' });
-        return;
-      }
-      const trimmedAuthUid = authUid.trim();
-      if (!trimmedAuthUid) {
-        toast({ title: 'Error', description: 'Auth UID cannot be empty.', variant: 'destructive' });
-        return;
-      }
+  async function advance() {
+    const fields = step === 0 ? ['email', 'displayName', ...(adminToEdit ? [] : ['password'] as const)] as const : ['role', 'defaultCommittee'] as const;
+    const valid = await form.trigger([...fields], { shouldFocus: true });
+    if (!valid) return;
+    if (step === 0 && !adminToEdit && existingEmails.includes(form.getValues('email').trim().toLowerCase())) {
+      form.setError('email', { message: 'This account already has workspace access. Open Edit access in the account directory.' }, { shouldFocus: true });
+      return;
+    }
+    setSaveError('');
+    setStep(step + 1);
+  }
 
-      const userDocRef = doc(db, USERS_COLLECTION, trimmedAuthUid);
-
-      try {
-        const userDocSnap = await getDoc(userDocRef);
-        const currentEmail = email.toLowerCase().trim();
-        const currentDisplayName = displayName?.trim() || null;
-
-        const updates: Partial<AdminManagedUser> = {
-          email: currentEmail,
-          displayName: currentDisplayName,
-          canAccessSuperiorAdmin: canAccessSuperiorAdmin,
-          permissions: permissions,
-          role: role,
-          defaultCommittee: defaultCommittee || null,
-          updatedAt: serverTimestamp() as any
-        };
-
-        if (userDocSnap.exists()) {
-          // If email is being changed, check for conflicts
-          if (currentEmail !== userDocSnap.data().email) {
-            const emailConflictQuery = query(collection(db, USERS_COLLECTION), where('email', '==', currentEmail), where('role', 'in', ['admin', 'session_manager']));
-            const emailConflictSnapshot = await getDocs(emailConflictQuery);
-            if (!emailConflictSnapshot.empty && emailConflictSnapshot.docs[0].id !== trimmedAuthUid) {
-              toast({ title: 'Error', description: `Email ${currentEmail} is already associated with another admin.`, variant: 'destructive' });
-              return;
-            }
-          }
-          await updateDoc(userDocRef, updates);
-          toast({ title: 'Admin Updated', description: `Details for user ${trimmedAuthUid} have been updated.` });
-
-        } else { // Document does not exist, create it
-          // Check for email conflict before creating
-          const emailConflictQuery = query(collection(db, USERS_COLLECTION), where('email', '==', currentEmail), where('role', 'in', ['admin', 'session_manager']));
-          const emailConflictSnapshot = await getDocs(emailConflictQuery);
-          if (!emailConflictSnapshot.empty) {
-            toast({ title: 'Error', description: `Email ${currentEmail} is already associated with another admin.`, variant: 'destructive' });
-            return;
-          }
-
-          const firstLetter = (currentDisplayName || currentEmail || 'A').charAt(0).toUpperCase();
-          const newAdminData = {
-            ...updates,
-            avatarUrl: `https://placehold.co/40x40.png?text=${firstLetter}`,
-            createdAt: serverTimestamp(),
-          };
-          await setDoc(userDocRef, newAdminData);
-          toast({ title: 'Admin Role Granted', description: `User ${trimmedAuthUid} granted admin role and user record created.` });
-        }
-
-        form.reset();
-        onOpenChange(false);
-        onAdminAdded?.();
-
-      } catch (error: any) {
-        console.error(`Client-side Error granting/updating admin role to UID ${trimmedAuthUid}:`, error);
-        toast({
-          title: 'Operation Failed',
-          description: error.message || 'Could not grant admin role. Check permissions and console.',
-          variant: 'destructive',
-        });
-      }
-    });
-  };
-
-  return (
-    <Dialog open={isOpen} onOpenChange={(open) => {
-      if (!open) form.reset();
-      onOpenChange(open);
-    }}>
-      <DialogContent className="sm:max-w-[480px] max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{adminToEdit ? 'Edit User' : 'Grant Admin/Manager Role'}</DialogTitle>
-          <DialogDescription>
-            {adminToEdit ? 'Update the details and permissions for this administrator or session manager.' : 'Enter the email and Firebase Auth UID of an existing Firebase Authentication user to grant them admin or session manager privileges.'}
-          </DialogDescription>
-        </DialogHeader>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 py-4">
-            <FormField
-              control={form.control}
-              name="email"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>User's Email</FormLabel>
-                  <FormControl>
-                    <Input placeholder="user@example.com" {...field} disabled={isPending} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="displayName"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Display Name (Optional)</FormLabel>
-                  <FormControl>
-                    <Input placeholder="User Name" {...field} value={field.value || ''} disabled={isPending} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="authUid"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Firebase Auth UID</FormLabel>
-                  <FormControl>
-                    <Input placeholder="User's Firebase Authentication UID" {...field} disabled={isPending || !!adminToEdit} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="role"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>User Role</FormLabel>
-                  <Select
-                    onValueChange={field.onChange}
-                    defaultValue={field.value}
-                    disabled={isPending}
-                  >
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select a role" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="admin">Admin</SelectItem>
-                      <SelectItem value="session_manager">Session Manager</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            {form.watch('role') === 'session_manager' && (
-              <FormField
-                control={form.control}
-                name="defaultCommittee"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Default Committee (for Session Manager)</FormLabel>
-                    <Select
-                      onValueChange={field.onChange}
-                      defaultValue={field.value}
-                      disabled={isPending}
-                    >
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select a committee" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        {committees.map((committee) => (
-                          <SelectItem key={committee} value={committee}>
-                            {committee}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            )}
-
-            <Separator />
-
-            <div className="space-y-6">
-              {form.watch('role') === 'admin' && (
-                <div className="flex items-center gap-2">
-                  <h4 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">Permission Groups</h4>
-                </div>
-              )}
-              
-              {/* Attendance Group */}
-              {form.watch('role') === 'admin' && (
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2 px-1">
-                    <Users className="h-4 w-4 text-primary" />
-                    <span className="text-sm font-bold">Attendance & Participants</span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2">
-                    <FormField
-                      control={form.control}
-                      name="permissions.canEditParticipants"
-                      render={({ field }) => (
-                        <FormItem className="flex flex-row items-center justify-between rounded-xl border-2 bg-muted/5 p-3 hover:bg-muted/10 transition-colors">
-                          <FormLabel className="font-medium cursor-pointer">Edit Participants</FormLabel>
-                          <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={(v) => field.onChange(v)} disabled={isPending} className="h-5 w-5 rounded-md" />
-                          </FormControl>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="permissions.canDeleteParticipants"
-                      render={({ field }) => (
-                        <FormItem className="flex flex-row items-center justify-between rounded-xl border-2 bg-muted/5 p-3 hover:bg-muted/10 transition-colors">
-                          <FormLabel className="font-medium cursor-pointer">Delete Participants</FormLabel>
-                          <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={(v) => field.onChange(v)} disabled={isPending} className="h-5 w-5 rounded-md" />
-                          </FormControl>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="permissions.canManageQRCodes"
-                      render={({ field }) => (
-                        <FormItem className="flex flex-row items-center justify-between rounded-xl border-2 bg-muted/5 p-3 hover:bg-muted/10 transition-colors">
-                          <FormLabel className="font-medium cursor-pointer text-sm">Manage QR Codes</FormLabel>
-                          <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={(v) => field.onChange(v)} disabled={isPending} className="h-5 w-5 rounded-md" />
-                          </FormControl>
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Staff Group */}
-              {form.watch('role') === 'admin' && (
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2 px-1">
-                    <Users2 className="h-4 w-4 text-primary" />
-                    <span className="text-sm font-bold">Staff Management</span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2">
-                    <FormField
-                      control={form.control}
-                      name="permissions.canCreateStaff"
-                      render={({ field }) => (
-                        <FormItem className="flex flex-row items-center justify-between rounded-xl border-2 bg-muted/5 p-3 hover:bg-muted/10 transition-colors">
-                          <FormLabel className="font-medium cursor-pointer">Create Staff</FormLabel>
-                          <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={(v) => field.onChange(v)} disabled={isPending} className="h-5 w-5 rounded-md" />
-                          </FormControl>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="permissions.canEditStaff"
-                      render={({ field }) => (
-                        <FormItem className="flex flex-row items-center justify-between rounded-xl border-2 bg-muted/5 p-3 hover:bg-muted/10 transition-colors">
-                          <FormLabel className="font-medium cursor-pointer">Edit Staff</FormLabel>
-                          <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={(v) => field.onChange(v)} disabled={isPending} className="h-5 w-5 rounded-md" />
-                          </FormControl>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="permissions.canDeleteStaff"
-                      render={({ field }) => (
-                        <FormItem className="flex flex-row items-center justify-between rounded-xl border-2 bg-muted/5 p-3 hover:bg-muted/10 transition-colors">
-                          <FormLabel className="font-medium cursor-pointer">Delete Staff</FormLabel>
-                          <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={(v) => field.onChange(v)} disabled={isPending} className="h-5 w-5 rounded-md" />
-                          </FormControl>
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Advanced Group */}
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 px-1">
-                  <ShieldAlert className="h-4 w-4 text-orange-500" />
-                  <span className="text-sm font-bold">Advanced & Analytics</span>
-                </div>
-                <div className="grid grid-cols-1 gap-2">
-                  {form.watch('role') === 'admin' && (
-                    <FormField
-                      control={form.control}
-                      name="permissions.canAccessAnalytics"
-                      render={({ field }) => (
-                        <FormItem className="flex flex-row items-center justify-between rounded-xl border-2 bg-muted/5 p-3 hover:bg-muted/10 transition-colors">
-                          <FormLabel className="font-medium cursor-pointer">Access Analytics</FormLabel>
-                          <FormControl>
-                            <Checkbox checked={field.value} onCheckedChange={(v) => field.onChange(v)} disabled={isPending} className="h-5 w-5 rounded-md" />
-                          </FormControl>
-                        </FormItem>
-                      )}
-                    />
-                  )}
-                  <FormField
-                    control={form.control}
-                    name="permissions.canReceiveNotifications"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-center justify-between rounded-xl border-2 bg-amber-500/5 p-3 hover:bg-amber-500/10 transition-colors border-amber-200 dark:border-amber-900/50">
-                        <div className="space-y-0.5">
-                          <FormLabel className="text-sm font-bold text-amber-800 dark:text-amber-300">🚻 Restroom Alerts</FormLabel>
-                          <p className="text-[10px] text-amber-700 dark:text-amber-400">Receive bell notifications for overdue restroom breaks.</p>
-                        </div>
-                        <FormControl>
-                          <Checkbox checked={field.value} onCheckedChange={(v) => field.onChange(v)} disabled={isPending} className="h-5 w-5 rounded-md border-amber-400" />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
-                </div>
-              </div>
-            </div>
-
-
-            <Separator />
-            
-            <FormField
-              control={form.control}
-              name="canAccessSuperiorAdmin"
-              render={({ field }) => (
-                <FormItem className="flex flex-row items-center justify-between rounded-lg border bg-yellow-500/10 p-3 shadow-sm">
-                  <div className="space-y-0.5">
-                    <FormLabel className="text-base text-yellow-800 dark:text-yellow-300">Grant Superior Admin Access</FormLabel>
-                    <p className="text-sm text-yellow-700 dark:text-yellow-400">
-                      Allows this user to access the Superior Admin panel and manage system settings.
-                    </p>
-                  </div>
-                  <FormControl>
-                    <Checkbox
-                      checked={field.value}
-                      onCheckedChange={(v) => requestAnimationFrame(() => field.onChange(v))}
-                      disabled={isPending}
-                    />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
-            
-            <DialogFooter className="pt-4">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isPending}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isPending || !form.formState.isDirty}>
-                {isPending ? 'Saving...' : (adminToEdit ? 'Save Changes' : 'Grant Role')}
-              </Button>
-            </DialogFooter>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
-  );
+  return <Dialog open={open} onOpenChange={value => { if (!value) close(); }}>
+    <DialogContent className="max-w-2xl" onCloseAutoFocus={event => { onCloseAutoFocus(event); onClose(); }}>
+      <DialogHeader>
+        <DialogTitle>{adminToEdit ? 'Edit workspace access' : 'Create staff account'}</DialogTitle>
+        <DialogDescription>{adminToEdit ? 'Update the role and permissions for this account.' : 'Choose sign-in details and a workspace role. No setup email will be sent.'}</DialogDescription>
+      </DialogHeader>
+      <ol className="grid grid-cols-3 gap-2 text-xs sm:text-sm" aria-label="Access setup steps">
+        {steps.map((name, index) => <li key={name} aria-current={step === index ? 'step' : undefined}
+          className={cn('border-b-2 pb-2', step === index ? 'border-primary font-semibold' : 'border-border text-muted-foreground')}>{name}</li>)}
+      </ol>
+      <form noValidate className="space-y-5" onSubmit={event => {
+        event.preventDefault();
+        if (step < 2) void advance();
+        else void form.handleSubmit(save)(event);
+      }}>
+        <h3 ref={stepHeading} tabIndex={-1} className="text-base font-semibold outline-none">{steps[step]}</h3>
+        {step === 0 && <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <Label htmlFor="access-email">Account email</Label>
+            <Input id="access-email" type="email" autoComplete="off" readOnly={Boolean(adminToEdit)}
+              aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'access-email-error' : undefined}
+              {...register('email', { setValueAs: (value: string) => value.trim() })} />
+            {errors.email && <p id="access-email-error" className="text-sm text-destructive">{errors.email.message}</p>}
+          </div>
+          {!adminToEdit && <div className="space-y-2">
+            <Label htmlFor="access-password">Initial password</Label>
+            <Input id="access-password" type="password" autoComplete="new-password"
+              aria-invalid={Boolean(errors.password)} aria-describedby="access-password-help" {...register('password')} />
+            <p id="access-password-help" className={errors.password ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
+              {errors.password?.message ?? 'Use at least 12 characters.'}
+            </p>
+          </div>}
+          <div className="space-y-2 sm:col-span-2">
+            <Label htmlFor="access-name">Display name (optional)</Label>
+            <Input id="access-name" autoComplete="off" maxLength={100} {...register('displayName')} />
+            {errors.displayName && <p role="alert" className="text-sm text-destructive">{errors.displayName.message}</p>}
+          </div>
+        </div>}
+        {step === 1 && <div className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="access-role">Workspace role</Label>
+            <Select value={role} onValueChange={value => { setValue('role', value as AccountValues['role']); form.clearErrors('defaultCommittee'); }}>
+              <SelectTrigger id="access-role"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="admin">{roleLabels.admin}</SelectItem>
+                <SelectItem value="session_manager">{roleLabels.session_manager}</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-sm text-muted-foreground">{isManager ? 'Manage attendance and check-in for one assigned committee.' : 'View attendance and staff records. Choose additional permissions below.'}</p>
+          </div>
+          {isManager && <div className="space-y-2">
+            <Label htmlFor="access-committee">Assigned committee</Label>
+            <Select value={committee ?? ''} onValueChange={value => { setValue('defaultCommittee', value); form.clearErrors('defaultCommittee'); }}>
+              <SelectTrigger id="access-committee" aria-invalid={Boolean(errors.defaultCommittee)}><SelectValue placeholder="Choose a committee" /></SelectTrigger>
+              <SelectContent>
+                {(committees.data ?? (committee ? [committee] : [])).map(name => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {committees.loading && <p role="status" className="text-sm text-muted-foreground">Loading committees?</p>}
+            {committees.error && <Button size="sm" type="button" variant="outline" onClick={committees.refresh}>Retry committee list</Button>}
+            {committees.data?.length === 0 && <p className="text-sm text-muted-foreground">Add a committee in Administration before assigning this role.</p>}
+            {errors.defaultCommittee && <p role="alert" className="text-sm text-destructive">{errors.defaultCommittee.message}</p>}
+          </div>}
+          <div className="grid gap-3 sm:grid-cols-2">
+            {(isManager ? managerPermissions : permissionGroups).map(group => <fieldset className="space-y-2 rounded-lg border px-3 pb-3" key={group.label}>
+              <legend className="px-1 text-sm font-medium">{group.label}</legend>
+              {group.options.map(([key, label]) => <div key={key} className="flex min-h-8 items-center gap-2">
+                <Checkbox id={`grant-${key}`} checked={permissions?.[key] ?? false}
+                  onCheckedChange={value => setValue(`permissions.${key}`, value === true)} />
+                <Label className="leading-snug" htmlFor={`grant-${key}`}>{label}</Label>
+              </div>)}
+            </fieldset>)}
+          </div>
+        </div>}
+        {step === 2 && <div className="space-y-4 rounded-lg border bg-muted/40 p-4">
+          <dl className="grid gap-3 text-sm sm:grid-cols-2">
+            <div><dt className="text-muted-foreground">Account</dt><dd className="break-words font-medium">{watch('email')}</dd></div>
+            <div><dt className="text-muted-foreground">Role</dt><dd className="font-medium">{roleLabels[role]}</dd></div>
+            {isManager && <div><dt className="text-muted-foreground">Committee</dt><dd className="break-words font-medium">{committee}</dd></div>}
+          </dl>
+          <div className="text-sm">
+            <p className="font-medium">Additional permissions</p>
+            {reviewPermissions.length ? <ul className="mt-1 list-disc space-y-1 pl-5 text-muted-foreground">{reviewPermissions.map(permission => <li key={permission}>{permission}</li>)}</ul>
+              : <p className="mt-1 text-muted-foreground">None. The account will have the standard access for its role.</p>}
+          </div>
+        </div>}
+        {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => { if (step) setStep(step - 1); else close(); }}>{step ? 'Back' : 'Cancel'}</Button>
+          <Button type="submit" disabled={isSubmitting}>{step < 2 ? 'Continue' : isSubmitting ? 'Saving…' : adminToEdit ? 'Save access' : 'Create account'}</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>;
 }

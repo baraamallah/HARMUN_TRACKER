@@ -212,6 +212,7 @@ export function StaffMemberTable({
                     className="hover:underline text-primary">
                     {staff.name}
                   </Link>
+<span className="mt-1 block text-xs font-normal text-muted-foreground md:hidden">{staff.team || staff.department || 'Unassigned'}</span>
                 </TableCell>
               )}
               {visibleColumns.role && <TableCell className="text-muted-foreground text-sm">{staff.role}</TableCell>}

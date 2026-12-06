@@ -11,13 +11,12 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { readRosterCsv } from '@/lib/roster-csv';
 import { useToast } from '@/hooks/use-toast';
 import { UploadCloud, AlertTriangle, Info, Loader2, FileText, CheckCircle, XCircle, ArrowRight, School, Users, Download } from 'lucide-react';
-import { addSystemItems, validateParticipantImportData, getDefaultAttendanceStatusSetting, type ParticipantImportValidationResult } from '@/lib/actions';
+import { importParticipants, validateParticipantImportData, type ParticipantImportValidationResult } from '@/lib/actions';
 import type { Participant } from '@/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { db } from '@/lib/firebase';
-import { collection as fsCollection, doc as fsDoc, writeBatch, serverTimestamp, getDoc } from 'firebase/firestore';
 import { v4 as uuidv4 } from 'uuid';
 import { Progress } from '@/components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -119,33 +118,9 @@ export function ImportCsvDialog({ onImportSuccess }: { onImportSuccess?: () => v
       const decoder = new TextDecoder('utf-8');
       const text = decoder.decode(buffer);
 
-      const allLines = text.split(/\r\n|\n/);
-      if (allLines.length < 2) {
-        toast({ title: 'Invalid CSV', description: 'CSV must have a header and at least one data row.', variant: 'destructive' });
-        resetState();
-        return;
-      }
-
-      const headerKeys = allLines[0].split(',').map(key => key.trim().toLowerCase().replace(/\s+/g, ''));
-      const requiredHeaders = ['name', 'school', 'committee'];
-      if (requiredHeaders.some(rh => !headerKeys.includes(rh))) {
-        toast({ title: 'Missing Required Headers', description: `CSV must include: ${requiredHeaders.join(', ')}.`, variant: 'destructive', duration: 8000 });
-        resetState();
-        return;
-      }
-
-      const dataRows = allLines.slice(1).filter(line => line.trim() !== '');
-      const parsedRows: ParsedParticipantCsvRow[] = dataRows.map(line => {
-        const values = line.match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g) || [];
-        const cleanedValues = values.map(v => v.replace(/^"|"$/g, '').trim());
-        const record: ParsedParticipantCsvRow = {};
-        headerKeys.forEach((header, i) => { record[header] = cleanedValues[i]; });
-        return record;
-      });
-
-      setParsedData(parsedRows);
-
       try {
+        const parsedRows = await readRosterCsv(text, ['name', 'school', 'committee']);
+        setParsedData(parsedRows);
         const validationData = parsedRows.map(row => ({ name: row.name || '', school: row.school || '', committee: row.committee || '' }));
         const validation = await validateParticipantImportData(validationData);
         setValidationResult(validation);
@@ -165,93 +140,35 @@ export function ImportCsvDialog({ onImportSuccess }: { onImportSuccess?: () => v
   const handleImport = () => {
     startTransition(async () => {
       setStep('importing');
-      let addedSchools: string[] = [];
-      let addedCommittees: string[] = [];
-
-      if (addNews && validationResult) {
-        const itemsToAdd = {
-          newSchools: validationResult.detectedNewSchools,
-          newCommittees: validationResult.detectedNewCommittees,
-          newTeams: [],
-        };
-        if (itemsToAdd.newSchools.length > 0 || itemsToAdd.newCommittees.length > 0) {
-          const result = await addSystemItems(itemsToAdd);
-          if (result.success) {
-            addedSchools = itemsToAdd.newSchools;
-            addedCommittees = itemsToAdd.newCommittees;
-            toast({ title: 'System Updated', description: 'New schools/committees added successfully.' });
-          } else {
-            toast({ title: 'System Update Failed', description: result.message, variant: 'destructive' });
-            setStep('preview');
-            return;
-          }
-        }
-      }
-
+      setImportProgress(0);
       try {
-        const defaultStatus = await getDefaultAttendanceStatusSetting();
-        const batch = writeBatch(db);
-        let importCount = 0;
-        let skippedMissing = 0;
-        let skippedExisting = 0;
-
-        for (const [index, row] of parsedData.entries()) {
+        const rows = parsedData.flatMap(row => {
           const name = row.name?.trim();
           const school = row.school?.trim();
           const committee = row.committee?.trim();
-
-          if (!name || !school || !committee) {
-            skippedMissing++;
-            continue;
-          }
-
-          let id = row.id?.trim();
-          if (id) {
-            const docSnap = await getDoc(fsDoc(db, 'participants', id));
-            if (docSnap.exists()) {
-              skippedExisting++;
-              continue;
-            }
-          } else {
-            id = uuidv4();
-          }
-
-          const newParticipant: Omit<Participant, 'id'> = {
-            name, school, committee,
-            country: row.country?.trim() || '',
-            classGrade: (row.classgrade || row.class || row.grade || '').trim(),
-            email: row.email?.trim() || '',
-            phone: row.phone?.trim() || '',
-            notes: row.notes?.trim() || '',
-            additionalDetails: (row.additionaldetails || '').trim(),
-            status: defaultStatus,
-            imageUrl: `https://placehold.co/40x40.png?text=${(name || 'P').substring(0,2).toUpperCase()}`,
-            attended: false,
-            checkInTime: null,
-            dayAttendance: { day1: false, day2: false },
-            checkInTimes: { day1: null, day2: null },
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          };
-          batch.set(fsDoc(db, 'participants', id), newParticipant);
-          importCount++;
-          setImportProgress(((index + 1) / parsedData.length) * 100);
-        }
-
-        await batch.commit();
-        setSummary({ 
-          importedCount: importCount, 
-          skippedMissingFields: skippedMissing, 
-          skippedExistingId: skippedExisting, 
-          skippedMalformedLines: parsedData.filter(r => !r.name || !r.school || !r.committee).length - skippedMissing, // Approximation
-          addedSchools, 
-          addedCommittees 
+          if (!name || !school || !committee) return [];
+          return [{
+            id: row.id?.trim() || uuidv4(), name, school, committee,
+            country: row.country?.trim() || '', classGrade: (row.classgrade || row.class || row.grade || '').trim(),
+            email: row.email?.trim() || '', phone: row.phone?.trim() || '', notes: row.notes?.trim() || '',
+            additionalDetails: row.additionaldetails?.trim() || '',
+          }];
+        });
+        const imported = rows.length ? await importParticipants(rows, addNews) : 0;
+        setImportProgress(100);
+        setSummary({
+          importedCount: imported,
+          skippedMissingFields: parsedData.length - rows.length,
+          skippedExistingId: rows.length - imported,
+          skippedMalformedLines: 0,
+          addedSchools: addNews ? validationResult?.detectedNewSchools ?? [] : [],
+          addedCommittees: addNews ? validationResult?.detectedNewCommittees ?? [] : [],
         });
         setStep('complete');
         onImportSuccess?.();
-      } catch (error: any) {
-        toast({ title: 'Import Failed', description: error.message, variant: 'destructive' });
-        resetState();
+      } catch (error) {
+        toast({ title: 'Import failed', description: error instanceof Error ? error.message : 'Could not import this CSV.', variant: 'destructive' });
+        setStep('preview');
       }
     });
   };

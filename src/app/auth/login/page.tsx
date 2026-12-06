@@ -2,9 +2,8 @@
 
 import * as React from 'react';
 import { Suspense } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { signInWithEmailAndPassword } from 'firebase/auth'; // User type not directly needed here
-import { auth } from '@/lib/firebase';
+import { useSearchParams } from 'next/navigation';
+import { signIn, useAuth } from '@/hooks/use-auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,103 +13,57 @@ import {
   CardDescription,
   CardFooter,
   CardHeader,
-  CardTitle,
 } from '@/components/ui/card';
-import { useToast } from '@/hooks/use-toast';
 import { Logo } from '@/components/shared/Logo';
-import { AlertCircle, LogIn, Eye } from 'lucide-react';
+import { AlertCircle, Eye, LogIn, EyeOff, Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 
 function LoginPageInternal() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const redirect = searchParams.get('redirect');
-  const { toast } = useToast();
+  const target = redirect?.startsWith('/') && !redirect.startsWith('//') && !/[\\\s]/.test(redirect) &&
+    !/^\/auth(?:[/?#]|$)/i.test(redirect) ? redirect : '/';
+  const { loggedInUser } = useAuth();
+  const submitting = React.useRef(false);
+  React.useEffect(() => {
+    if (loggedInUser && !submitting.current) window.location.replace(target);
+  }, [loggedInUser, target]);
+  const [showPassword, setShowPassword] = React.useState(false);
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [isLoading, setIsLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [errorTitle, setErrorTitle] = React.useState<string>('Login Error'); // Made errorTitle a state variable
-  const [isGenericError, setIsGenericError] = React.useState(false);
-
-  const ownerContactInfo = "If the problem persists, please contact the owner: baraa.elmallah@gmail.com or +961 76 791 088.";
-
   const handleLogin = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (submitting.current || loggedInUser) return;
+    submitting.current = true;
     setIsLoading(true);
     setError(null);
-    setIsGenericError(false);
-    let currentErrorTitle = 'Login Error'; // Local variable for this scope
-
     try {
-      await signInWithEmailAndPassword(auth, email, password);
-      toast({
-        title: 'Login Successful',
-        description: 'Welcome back! Redirecting to dashboard...',
-      });
-      router.push(redirect || '/');
-    } catch (e: any) {
-      let errorMessage = 'An unexpected error occurred during login. Please try again.';
-
-      if (e && typeof e.code === 'string') { // Check if it's a Firebase-like error with a code
-        if (['auth/user-not-found', 'auth/wrong-password', 'auth/invalid-credential', 'auth/invalid-email', 'auth/user-disabled', 'auth/too-many-requests'].includes(e.code)) {
-          console.warn(`Firebase Auth Rejected Login (${e.code}): ${e.message}. Email attempted: ${email}`);
-        } else {
-          console.error(`Firebase Auth Error (${e.code}): ${e.message}. Email attempted: ${email}`, e);
-          setIsGenericError(true); // Mark as generic for other Firebase errors
-        }
-
-        switch (e.code) {
-          case 'auth/user-not-found':
-          case 'auth/wrong-password':
-          case 'auth/invalid-credential': 
-            errorMessage = 'Invalid email or password. Please check your credentials and try again.';
-            currentErrorTitle = 'Login Error';
-            break;
-          case 'auth/invalid-email':
-            errorMessage = 'The email address you entered is not valid. Please check the format.';
-            currentErrorTitle = 'Invalid Email';
-            break;
-          case 'auth/user-disabled':
-            errorMessage = 'This user account has been disabled. Please contact an administrator.';
-            currentErrorTitle = 'Account Disabled';
-            break;
-          case 'auth/too-many-requests':
-            errorMessage = 'Access to this account has been temporarily disabled due to many failed login attempts. You can try again later or reset your password.';
-            currentErrorTitle = 'Too Many Attempts';
-            break;
-          default:
-            errorMessage = `Login failed. Please try again. (Error code: ${e.code})`;
-            currentErrorTitle = 'Login Error';
-            setIsGenericError(true); // Also generic for unhandled codes
-        }
-      } else {
-        console.error('An unexpected login error occurred:', e);
-        currentErrorTitle = 'Unexpected Error';
-        setIsGenericError(true);
-      }
-
-      setError(errorMessage); 
-      setErrorTitle(currentErrorTitle); // Set the state for errorTitle
-      toast({
-        title: currentErrorTitle,
-        description: isGenericError ? `${errorMessage} ${ownerContactInfo}` : errorMessage,
-        variant: 'destructive',
-        duration: isGenericError ? 10000 : 5000,
-      });
-    } finally {
+      await signIn(email, password);
+      window.location.replace(target);
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+      const message = code === 'invalid_credentials' ? 'Invalid email or password.'
+        : code === 'over_request_rate_limit' ? 'Too many attempts. Try again shortly.'
+        : code === 'email_not_confirmed' ? 'Confirm your email before signing in.'
+        : error instanceof Error && error.name === 'AuthRetryableFetchError'
+          ? 'Could not reach the sign-in service. Check your connection and try again.'
+        : error instanceof Error ? error.message : 'Could not sign in. Try again.';
+      setError(message);
+      submitting.current = false;
       setIsLoading(false);
     }
   };
 
   return (
-    <Card className="w-full max-w-md shadow-xl border-t-4 border-primary">
+    <Card className="glass-surface w-full max-w-md shadow-sm">
       <CardHeader className="text-center pt-8">
         <div className="mb-6 flex justify-center">
-          <Logo size="lg" />
+          <Logo size="lg" href="/public" />
         </div>
-        <CardTitle className="text-3xl font-bold tracking-tight">Admin Portal Access</CardTitle>
+        <h1 className="text-3xl font-bold tracking-tight">Admin Portal Access</h1>
         <CardDescription className="text-md text-muted-foreground">
           Sign in to manage MUN attendance.
         </CardDescription>
@@ -120,12 +73,9 @@ function LoginPageInternal() {
           {error && (
             <Alert variant="destructive" className="bg-destructive/10">
               <AlertCircle className="h-5 w-5" />
-              <AlertTitle className="font-semibold">{errorTitle}</AlertTitle>
+              <AlertTitle className="font-semibold">Sign-in failed</AlertTitle>
               <AlertDescription>
                 {error}
-                {isGenericError && (
-                  <p className="mt-2 text-xs">{ownerContactInfo}</p>
-                )}
               </AlertDescription>
             </Alert>
           )}
@@ -133,7 +83,10 @@ function LoginPageInternal() {
             <Label htmlFor="email" className="text-sm font-medium">Email Address</Label>
             <Input
               id="email"
+              name="email"
               type="email"
+              autoComplete="username"
+              autoCapitalize="none"
               placeholder="admin@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -144,20 +97,25 @@ function LoginPageInternal() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="password">Password</Label>
-            <Input
+            <div className="relative"><Input
               id="password"
-              type="password"
-              placeholder="••••••••"
+              name="password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
               disabled={isLoading}
-              className="py-3 text-base"
+              className="py-3 pr-12 text-base"
             />
+              <Button variant="ghost" size="icon" type="button" className="absolute right-1 top-1/2 -translate-y-1/2" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(value => !value)}>
+                {showPassword ? <EyeOff /> : <Eye />}
+              </Button>
+            </div>
           </div>
-          <Button type="submit" className="w-full py-3 text-base font-semibold" disabled={isLoading} size="lg">
-            {isLoading ? (
-              'Authenticating...'
+          <Button type="submit" className="w-full py-3 text-base font-semibold" disabled={isLoading || Boolean(loggedInUser)} size="lg">
+            {isLoading || loggedInUser ? (
+              <><Loader2 className="mr-2 size-4 animate-spin" /> Signing in…</>
             ) : (
               <>
                 <LogIn className="mr-2 h-5 w-5" /> Secure Login
@@ -172,7 +130,7 @@ function LoginPageInternal() {
           <Button variant="outline" asChild className="w-full">
             <Link href="/public">
               <Eye className="mr-2 h-4 w-4" />
-              View Public Attendance
+              View Public Sheets
             </Link>
           </Button>
           <div className="text-center space-y-1">

@@ -1,8 +1,4 @@
-
-import type { FieldValue as FirestoreFieldValue } from 'firebase/firestore';
-
-// Generic type for server timestamps used in writes
-export type FieldValueType = FirestoreFieldValue;
+export type ConferenceDay = 'day1' | 'day2';
 
 export type AttendanceStatus =
   | "Present"
@@ -20,6 +16,7 @@ export interface Participant {
   committee: string;
   country?: string;
   status: AttendanceStatus;
+  day?: ConferenceDay;
   imageUrl?: string;
   notes?: string;
   additionalDetails?: string;
@@ -27,18 +24,18 @@ export interface Participant {
   email?: string;
   phone?: string;
   attended?: boolean;
-  checkInTime?: string | FieldValueType | null | undefined;
+  checkInTime?: string | null | undefined;
   // 2-Day Conference Support
   dayAttendance?: {
     day1?: boolean;
     day2?: boolean;
   };
   checkInTimes?: {
-    day1?: string | FieldValueType | null | undefined;
-    day2?: string | FieldValueType | null | undefined;
+    day1?: string | null | undefined;
+    day2?: string | null | undefined;
   };
-  createdAt?: string | FieldValueType | null | undefined;
-  updatedAt?: string | FieldValueType | null | undefined;
+  createdAt?: string | null | undefined;
+  updatedAt?: string | null | undefined;
   restroomBreakStartTime?: string | null;
 }
 
@@ -65,11 +62,13 @@ export interface StaffMember {
   phone?: string; // Ensure this exists for import/export
   contactInfo?: string;
   status: StaffAttendanceStatus;
+  day?: ConferenceDay;
+  checkInTime?: string | null;
   notes?: string;
   imageUrl?: string;
   permissions?: StaffPermissions;
-  createdAt?: string | FieldValueType | null | undefined;
-  updatedAt?: string | FieldValueType | null | undefined;
+  createdAt?: string | null | undefined;
+  updatedAt?: string | null | undefined;
 }
 
 export interface School {
@@ -113,7 +112,7 @@ export type LogCategory = 'authentication' | 'data_change' | 'user_action' | 'sy
 
 export interface SystemLog {
   id: string;
-  timestamp: string | FieldValueType;
+  timestamp: string;
   level: LogLevel;
   category: LogCategory;
   message: string;
@@ -142,16 +141,9 @@ export interface AdminManagedUser {
   id: string;
   email: string;
   displayName?: string | null;
-  role: 'admin' | 'session_manager' | string;
+  role: UserRole;
   defaultCommittee?: string | null;
   sessionNotes?: string;
-  canAccessSuperiorAdmin?: boolean; // New permission flag
-  sessionState?: {
-    lastActivity?: string | FieldValueType;
-    currentSession?: string;
-    isActive?: boolean;
-    preferences?: Record<string, any>;
-  };
   notificationPreferences?: NotificationPreferences;
   permissions?: {
     canEditParticipants: boolean;
@@ -167,8 +159,8 @@ export interface AdminManagedUser {
     canManageSessions: boolean;
     canViewSystemStatus: boolean;
   };
-  createdAt?: string | FieldValueType | undefined;
-  updatedAt?: string | FieldValueType | undefined;
+  createdAt?: string | undefined;
+  updatedAt?: string | undefined;
   imageUrl?: string;
 }
 

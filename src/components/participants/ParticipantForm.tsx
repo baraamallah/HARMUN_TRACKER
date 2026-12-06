@@ -4,7 +4,8 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import * as z from 'zod';
-import type { Participant, AttendanceStatus } from '@/types';
+import { participantFormSchema } from '@/lib/form-schemas';
+import type { Participant } from '@/types';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -34,31 +35,11 @@ import {
 } from '@/components/ui/select';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useToast } from '@/hooks/use-toast';
-import { useEffect, useTransition, useState } from 'react';
-import { db } from '@/lib/firebase';
-import { collection, addDoc, doc, updateDoc, serverTimestamp, setDoc, getDoc } from 'firebase/firestore';
+import { useEffect, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { getDefaultAttendanceStatusSetting } from '@/lib/actions';
+import { saveParticipant } from '@/lib/actions';
 import { getGoogleDriveImageSrc } from '@/lib/utils';
 import { Link as LinkIcon } from 'lucide-react';
-
-const participantFormSchema = z.object({
-  id: z.string()
-    .max(100, "ID must be 100 characters or less.")
-    .regex(/^[a-zA-Z0-9_-]*$/, "ID can only contain letters, numbers, underscores, and hyphens, or be empty for auto-generation.")
-    .optional()
-    .default(''),
-  name: z.string().min(2, 'Name must be at least 2 characters.').max(50, 'Name must be at most 50 characters.'),
-  school: z.string().min(1, 'School is required.'),
-  committee: z.string().min(1, 'Committee is required.'),
-  country: z.string().max(100, 'Country must be at most 100 characters.').optional().default(''),
-  classGrade: z.string().max(50, 'Class/Grade must be at most 50 characters.').optional().default(''),
-  email: z.string().email({ message: "Please enter a valid email." }).optional().or(z.literal('')),
-  phone: z.string().max(25, 'Phone number seems too long.').optional().or(z.literal('')),
-  imageUrl: z.string().url({ message: "Please enter a valid URL." }).optional().or(z.literal('')),
-  notes: z.string().max(1000, 'Notes must be at most 1000 characters.').optional().default(''),
-  additionalDetails: z.string().max(1000, 'Details must be at most 1000 characters.').optional().default(''),
-});
 
 type ParticipantFormData = z.infer<typeof participantFormSchema>;
 
@@ -80,22 +61,10 @@ export function ParticipantForm({
   onFormSubmitSuccess,
 }: ParticipantFormProps) {
   const { toast } = useToast();
-  const [isPending, startTransition] = useTransition();
-  const [defaultStatus, setDefaultStatus] = useState<AttendanceStatus>('Absent');
+  const [isPending, setIsPending] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (isOpen && !participantToEdit) {
-      getDefaultAttendanceStatusSetting().then(fetchedStatus => {
-        setDefaultStatus(fetchedStatus);
-      }).catch(err => {
-        console.error("Error fetching default status for ParticipantForm:", err);
-      });
-    }
-  }, [isOpen, participantToEdit]);
-
-
-  const form = useForm<ParticipantFormData>({
+  const form = useForm<z.input<typeof participantFormSchema>, unknown, ParticipantFormData>({
     resolver: zodResolver(participantFormSchema),
     defaultValues: {
       id: '',
@@ -159,67 +128,22 @@ export function ParticipantForm({
     }
   }, [currentImageUrl, imagePreview]);
 
-
-  const onSubmit = (data: ParticipantFormData) => {
-    startTransition(async () => {
-      try {
-        const submissionData: any = {
-          name: data.name.trim(),
-          school: data.school.trim(),
-          committee: data.committee.trim(),
-          country: data.country?.trim() || '',
-          classGrade: data.classGrade?.trim() || '',
-          email: data.email?.trim() || '',
-          phone: data.phone?.trim() || '',
-          notes: data.notes?.trim() || '',
-          additionalDetails: data.additionalDetails?.trim() || '',
-          updatedAt: serverTimestamp(),
-        };
-
-        const formImageUrl = data.imageUrl?.trim();
-        if (!formImageUrl) {
-          const nameInitial = (data.name.trim() || 'P').substring(0, 2).toUpperCase();
-          submissionData.imageUrl = `https://placehold.co/40x40.png?text=${nameInitial}`;
-        } else {
-          submissionData.imageUrl = formImageUrl;
-        }
-
-        if (participantToEdit) {
-          const participantRef = doc(db, 'participants', participantToEdit.id);
-          submissionData.status = participantToEdit.status;
-          submissionData.attended = participantToEdit.attended || false;
-          submissionData.checkInTime = participantToEdit.checkInTime || null;
-          await updateDoc(participantRef, submissionData);
-          toast({ title: 'Participant Updated', description: `${data.name} has been updated.` });
-        } else {
-          let participantIdToUse = data.id?.trim();
-
-          if (participantIdToUse) {
-            const newParticipantRef = doc(db, 'participants', participantIdToUse);
-            const docSnap = await getDoc(newParticipantRef);
-            if (docSnap.exists()) {
-              toast({
-                title: 'Error: ID already exists',
-                description: `A participant with ID "${participantIdToUse}" already exists. Please use a unique ID or leave it blank for auto-generation.`,
-                variant: 'destructive',
-              });
-              return;
-            }
-          } else {
-            participantIdToUse = uuidv4();
-          }
-
-          submissionData.status = defaultStatus;
-          submissionData.attended = false;
-          submissionData.checkInTime = null;
-          submissionData.dayAttendance = { day1: false, day2: false };
-          submissionData.checkInTimes = { day1: null, day2: null };
-          submissionData.createdAt = serverTimestamp();
-
-          const newParticipantRefWithId = doc(db, 'participants', participantIdToUse);
-          await setDoc(newParticipantRefWithId, submissionData);
-          toast({ title: 'Participant Added', description: `${data.name} (ID: ${participantIdToUse}) has been added.` });
-        }
+  const onSubmit = async (data: ParticipantFormData) => {
+    if (isPending) return;
+    setIsPending(true);
+    try {
+        const id = participantToEdit?.id || data.id?.trim() || uuidv4();
+        await saveParticipant({
+          name: data.name.trim(), school: data.school.trim(), committee: data.committee.trim(),
+          country: data.country?.trim() || '', classGrade: data.classGrade?.trim() || '',
+          email: data.email?.trim() || '', phone: data.phone?.trim() || '',
+          notes: data.notes?.trim() || '', additionalDetails: data.additionalDetails?.trim() || '',
+          imageUrl: data.imageUrl?.trim() || '',
+        }, id, Boolean(participantToEdit));
+        toast({
+          title: participantToEdit ? 'Participant updated' : 'Participant added',
+          description: participantToEdit ? data.name : data.name + ' ? ' + id,
+        });
         onOpenChange(false);
         onFormSubmitSuccess?.();
       } catch (error: any) {
@@ -229,8 +153,9 @@ export function ParticipantForm({
           description: error.message || `Failed to ${participantToEdit ? 'update' : 'add'} participant. Check console for details.`,
           variant: 'destructive',
         });
+      } finally {
+        setIsPending(false);
       }
-    });
   };
 
   const handleDialogClose = () => {
@@ -259,6 +184,9 @@ export function ParticipantForm({
           <DialogDescription>
             {participantToEdit ? 'Update the details of the participant.' : 'Enter the details for the new participant.'}
           </DialogDescription>
+          <p className="text-sm text-muted-foreground">
+            Share the <a className="text-primary underline underline-offset-4" href="/privacy" target="_blank" rel="noopener noreferrer">privacy notice (opens in a new tab)</a> with the person whose details you enter. Keep medical information out of notes.
+          </p>
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4 py-4 max-h-[70vh] overflow-y-auto pr-2">

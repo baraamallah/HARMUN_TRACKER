@@ -29,12 +29,10 @@ import {
   Edit3, Trash2, MoreHorizontal, CheckCircle, XCircle, Coffee, ChevronDown, UserCheck, UserX, Briefcase, Plane, Loader2
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-// Removed: import { deleteStaffMember } from '@/lib/actions'; 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { setStaffAttendance, deleteRosterEntries } from '@/lib/actions';
 import { useAuth } from '@/hooks/use-auth';
-import { db } from '@/lib/firebase'; 
-import { doc, updateDoc, serverTimestamp, deleteDoc } from 'firebase/firestore'; 
 
 
 interface StaffMemberActionsProps {
@@ -44,7 +42,7 @@ interface StaffMemberActionsProps {
 
 export function StaffMemberActions({ staffMember, onEdit }: StaffMemberActionsProps) {
   const { toast } = useToast();
-  const { staffMember: loggedInStaffMember, userAppRole, permissions } = useAuth();
+  const { userAppRole, permissions } = useAuth();
   const router = useRouter();
   const [isPending, startTransition] = useTransition(); // For status updates
   const [isDeleting, startDeleteTransition] = useTransition(); // Specifically for delete
@@ -53,8 +51,7 @@ export function StaffMemberActions({ staffMember, onEdit }: StaffMemberActionsPr
   const handleMarkStatusClientSide = async (status: StaffAttendanceStatus) => {
     startTransition(async () => {
       try {
-        const staffMemberRef = doc(db, 'staff_members', staffMember.id);
-        await updateDoc(staffMemberRef, { status, updatedAt: serverTimestamp() });
+        await setStaffAttendance([staffMember.id], status, 'status', staffMember.day);
         toast({
           title: 'Status Updated',
           description: `${staffMember.name}'s status set to ${status}.`,
@@ -74,8 +71,7 @@ export function StaffMemberActions({ staffMember, onEdit }: StaffMemberActionsPr
   const handleDelete = async () => {
     startDeleteTransition(async () => {
       try {
-        const staffMemberRef = doc(db, 'staff_members', staffMember.id);
-        await deleteDoc(staffMemberRef);
+        await deleteRosterEntries('staff_members', [staffMember.id]);
         toast({
           title: 'Staff Member Deleted',
           description: `${staffMember.name} has been removed.`,
@@ -117,7 +113,7 @@ export function StaffMemberActions({ staffMember, onEdit }: StaffMemberActionsPr
           <DropdownMenuLabel>Actions for {staffMember.name}</DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger disabled={isPending || isDeleting || !(userAppRole === 'owner' || userAppRole === 'admin' || loggedInStaffMember?.permissions?.canEditStaffStatus)}>
+            <DropdownMenuSubTrigger disabled={isPending || isDeleting || !(userAppRole === 'owner' || userAppRole === 'admin')}>
               <ChevronDown className="mr-2 h-4 w-4" />
               <span>Change Status</span>
             </DropdownMenuSubTrigger>
@@ -138,7 +134,7 @@ export function StaffMemberActions({ staffMember, onEdit }: StaffMemberActionsPr
             </DropdownMenuPortal>
           </DropdownMenuSub>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => onEdit(staffMember)} disabled={isPending || isDeleting || !(userAppRole === 'owner' || (userAppRole === 'admin' && permissions?.canEditStaff) || loggedInStaffMember?.permissions?.canEditStaff)}>
+          <DropdownMenuItem onClick={() => onEdit(staffMember)} disabled={isPending || isDeleting || !(userAppRole === 'owner' || (userAppRole === 'admin' && permissions?.canEditStaff))}>
             <Edit3 className="mr-2 h-4 w-4" />
             Edit Details
           </DropdownMenuItem>

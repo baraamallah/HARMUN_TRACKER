@@ -1,0 +1,103 @@
+.page {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  overflow: clip;
+  padding: 2rem 1rem;
+}
+
+.content {
+  width: 100%;
+  max-width: 64rem;
+  text-align: center;
+}
+
+.figure {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .07em;
+  font-size: clamp(5rem, 23vw, 16rem);
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -.065em;
+  color: hsl(var(--foreground));
+  isolation: isolate;
+}
+
+.globe {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: .61em;
+  aspect-ratio: 1;
+  border: .035em solid currentColor;
+  border-radius: 50%;
+  color: hsl(var(--primary));
+  background: hsl(var(--accent) / .48);
+}
+
+.meridian,
+.equator {
+  position: absolute;
+  border: .008em solid currentColor;
+  border-radius: 50%;
+  opacity: .65;
+}
+
+.meridian {
+  inset: 0 27%;
+}
+
+.equator {
+  inset: 27% 0;
+}
+
+.orbit {
+  position: absolute;
+  inset: -.06em;
+  border: .008em solid hsl(var(--primary) / .35);
+  border-radius: 50%;
+  transform: rotate(-28deg);
+}
+
+.marker {
+  position: absolute;
+  top: 50%;
+  right: -.026em;
+  width: .052em;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: hsl(var(--primary));
+  box-shadow: 0 0 0 .014em hsl(var(--background));
+  translate: 0 -50%;
+}
+
+.message {
+  margin-top: clamp(1rem, 5vw, 3rem);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .figure {
+    animation: arrive .55s cubic-bezier(.2, .65, .3, 1) both;
+  }
+
+  .message {
+    animation: arrive .42s .12s ease-out both;
+  }
+
+  .orbit {
+    animation: orbit 5s .25s ease-in-out 2;
+  }
+}
+
+@keyframes arrive {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes orbit {
+  from { transform: rotate(-28deg); }
+  to { transform: rotate(332deg); }
+}

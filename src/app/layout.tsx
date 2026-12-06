@@ -1,25 +1,20 @@
 import type { Metadata, Viewport } from 'next';
-import { Geist, Geist_Mono } from 'next/font/google';
+import { GeistSans } from 'geist/font/sans';
+import { GeistMono } from 'geist/font/mono';
 import './globals.css';
 import { Toaster } from "@/components/ui/toaster";
 import { ThemeProvider } from '@/components/theme-provider';
-import { Analytics } from "@vercel/analytics/next";
+import { CookieBanner, OptionalAnalytics } from '@/components/layout/CookiePreferences';
+import { RegisterWorker } from '@/components/layout/RegisterWorker';
+import { ErrorConsole } from '@/components/layout/ErrorConsole';
 import { AuthProvider } from "@/hooks/use-auth";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-const geistSans = Geist({
-  variable: '--font-geist-sans',
-  subsets: ['latin'],
-});
-
-const geistMono = Geist_Mono({
-  variable: '--font-geist-mono',
-  subsets: ['latin'],
-});
-
 export const metadata: Metadata = {
-  title: 'MUN Attendance Tracker',
+  title: 'HARMUN / Conference workspace',
   description: 'Track attendance for Model United Nations conferences.',
+  icons: { apple: '/apple-touch-icon.png?v=rhhs-mun' },
+  appleWebApp: { capable: true, title: 'HARMUN', statusBarStyle: 'default' },
 };
 
 export const viewport: Viewport = {
@@ -36,14 +31,15 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  console.log("Rendering RootLayout");
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased`} suppressHydrationWarning>
+      <body className={`${GeistSans.variable} ${GeistMono.variable} antialiased`} suppressHydrationWarning>
         <ThemeProvider
           attribute="class"
           defaultTheme="system"
           enableSystem
+          themes={['light', 'dark', 'navy-blue', 'magenta', 'navy-green']}
+          enableColorScheme={false}
           disableTransitionOnChange
         >
           <AuthProvider>
@@ -52,8 +48,11 @@ export default function RootLayout({
             </TooltipProvider>
           </AuthProvider>
           <Toaster />
+          <CookieBanner />
+          <RegisterWorker />
+          <ErrorConsole />
         </ThemeProvider>
-        <Analytics />
+        <OptionalAnalytics />
       </body>
     </html>
   );

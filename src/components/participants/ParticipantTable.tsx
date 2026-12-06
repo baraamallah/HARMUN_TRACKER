@@ -86,6 +86,7 @@ const ParticipantRow = React.memo(({
             className="hover:underline text-primary">
             {participant.name}
           </Link>
+<span className="mt-1 block text-xs font-normal text-muted-foreground md:hidden">{participant.school} / {participant.committee}</span>
         </TableCell>
       )}
       {visibleColumns.school && <TableCell className="hidden md:table-cell text-muted-foreground">{participant.school}</TableCell>}

@@ -1,7 +1,51 @@
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@import "@heroui/styles";
+@config "../../tailwind.config.ts";
+@custom-variant dark (&:where(.dark, .navy-blue, .navy-green, .magenta, .dark *, .navy-blue *, .navy-green *, .magenta *));
+
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-muted: hsl(var(--muted));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-border: hsl(var(--border));
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.5rem;
+}
+
+.workspace-nav-tabs {
+  --segment: hsl(var(--accent));
+  --segment-foreground: hsl(var(--accent-foreground));
+  --focus: hsl(var(--ring));
+}
+
+@keyframes policy-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .policy-header,
+  .policy-navigation,
+  .policy-content > section {
+    animation: policy-enter 300ms ease-out both;
+  }
+
+  .policy-navigation { animation-delay: 35ms; }
+  .policy-content > section:nth-child(2) { animation-delay: 45ms; }
+  .policy-content > section:nth-child(n + 3) { animation-delay: 90ms; }
+  .policy-content > section:nth-child(n + 5) { animation-delay: 135ms; }
+
+  .policy-page :focus-within {
+    animation: none;
+  }
+}
 
 body {
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
@@ -9,97 +53,153 @@ body {
 
 @layer base {
   :root {
-    /* PRD Theme - Light */
-    --background: 213 43% 95%; /* #F0F4F8 Light Gray */
-    --foreground: 220 20% 25%; /* Darker, cooler gray for strong text */
-
-    --card: 0 0% 100%; /* White - for clarity */
-    --card-foreground: 220 20% 25%;
-
-    --popover: 0 0% 100%;
-    --popover-foreground: 220 20% 25%;
-
-    --primary: 207 86% 68%; /* #64B5F6 Calming Blue */
-    --primary-foreground: 0 0% 100%; /* White for good contrast on primary */
-
-    --secondary: 220 30% 92%; /* Lighter gray for secondary elements */
-    --secondary-foreground: 220 20% 25%;
-
-    --muted: 220 30% 94%; 
-    --muted-foreground: 220 15% 55%;
-
-    --accent: 125 46% 64%; /* #81C784 Muted Green */
-    --accent-foreground: 0 0% 10%; /* Dark text on accent for readability */
-
-    --destructive: 0 75% 55%; 
-    --destructive-foreground: 0 0% 98%;
-
-    --border: 220 20% 88%; 
-    --input: 220 30% 95%; 
-    --ring: 207 86% 68%; /* Primary color for ring */
-
-    --chart-1: 207 70% 60%; /* Adjusted chart colors to complement new primary */
-    --chart-2: 125 50% 55%; /* Greenish chart color */
-    --chart-3: 30 80% 65%;
-    --chart-4: 280 65% 65%;
-    --chart-5: 50 75% 55%;
-    --radius: 0.5rem;
-
-    /* Sidebar specific theme */
-    --sidebar-background: 213 35% 92%; /* Harmonized with main bg, slightly darker */
-    --sidebar-foreground: 220 20% 25%;
-    --sidebar-primary: 207 86% 68%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 125 46% 64%; 
-    --sidebar-accent-foreground: 0 0% 10%;
-    --sidebar-border: 213 20% 85%;
-    --sidebar-ring: 207 86% 68%;
+    color-scheme: light;
+    --background: 220 25% 97%;
+    --foreground: 220 34% 16%;
+    --card: 0 0% 100%;
+    --card-foreground: 220 34% 16%;
+    --popover: 220 36% 99%;
+    --popover-foreground: 220 34% 16%;
+    --primary: 220 60% 28%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 28% 91%;
+    --secondary-foreground: 220 34% 16%;
+    --muted: 220 24% 93%;
+    --muted-foreground: 220 19% 38%;
+    --accent: 219 43% 91%;
+    --accent-foreground: 220 59% 25%;
+    --destructive: 0 69% 42%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 36% 68%;
+    --input: 220 38% 42%;
+    --ring: 220 60% 34%;
+    --chart-1: 220 53% 42%;
+    --chart-2: 153 35% 40%;
+    --chart-3: 34 64% 44%;
+    --chart-4: 225 40% 52%;
+    --chart-5: 347 46% 53%;
+    --radius: 0.75rem;
+    --glass: 220 35% 99%;
+    --canvas-tint: 220 39% 93%;
   }
 
   .dark {
-    /* PRD Theme - Dark */
-    --background: 220 15% 10%; /* Darker, cooler base for dark mode #1A1D24 approx */
-    --foreground: 213 30% 90%; /* Light gray text #DCE1E8 approx */
+    --background: 0 0% 0%;
+    --foreground: 0 0% 96%;
+    --card: 0 0% 7%;
+    --card-foreground: 0 0% 96%;
+    --popover: 0 0% 10%;
+    --popover-foreground: 0 0% 96%;
+    --primary: 0 0% 91%;
+    --primary-foreground: 0 0% 6%;
+    --secondary: 0 0% 15%;
+    --secondary-foreground: 0 0% 96%;
+    --muted: 0 0% 13%;
+    --muted-foreground: 0 0% 73%;
+    --accent: 0 0% 19%;
+    --accent-foreground: 0 0% 96%;
+    --border: 0 0% 26%;
+    --input: 0 0% 48%;
+    --ring: 0 0% 84%;
+    --chart-1: 0 0% 78%;
+    --glass: 0 0% 9%;
+    --canvas-tint: 0 0% 0%;
+  }
 
-    --card: 220 15% 14%; /* Slightly off-dark for cards #1F232B approx */
-    --card-foreground: 213 30% 90%;
+  .dark, .navy-blue, .navy-green, .magenta {
+    color-scheme: dark;
+    --background: 306 12% 10%;
+    --foreground: 310 20% 94%;
+    --card: 306 11% 15%;
+    --card-foreground: 310 20% 94%;
+    --popover: 306 12% 18%;
+    --popover-foreground: 310 20% 94%;
+    --primary: 312 47% 76%;
+    --primary-foreground: 309 30% 15%;
+    --secondary: 306 11% 22%;
+    --secondary-foreground: 310 20% 94%;
+    --muted: 306 10% 20%;
+    --muted-foreground: 309 12% 70%;
+    --accent: 312 21% 27%;
+    --accent-foreground: 312 41% 90%;
+    --destructive: 0 65% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 307 10% 29%;
+    --input: 307 10% 51%;
+    --ring: 312 47% 76%;
+    --chart-1: 314 35% 68%;
+    --chart-2: 153 35% 68%;
+    --chart-3: 34 64% 68%;
+    --chart-4: 225 40% 68%;
+    --chart-5: 347 46% 68%;
+    --glass: 307 15% 17%;
+    --canvas-tint: 310 20% 16%;
+  }
 
-    --popover: 220 15% 14%;
-    --popover-foreground: 213 30% 90%;
+  .magenta {
+    --primary: 324 85% 75%;
+    --accent: 324 38% 27%;
+    --accent-foreground: 322 65% 94%;
+    --ring: 324 85% 75%;
+    --chart-1: 324 85% 75%;
+    --canvas-tint: 324 38% 19%;
+  }
 
-    --primary: 207 75% 65%; /* #64B5F6 Calming Blue - slightly brighter for dark */
-    --primary-foreground: 220 15% 10%; /* Dark text on primary */
+  .navy-blue, .navy-green {
+    --background: 220 44% 10%;
+    --foreground: 215 38% 95%;
+    --card: 220 37% 15%;
+    --card-foreground: 215 38% 95%;
+    --popover: 220 35% 17%;
+    --popover-foreground: 215 38% 95%;
+    --primary: 214 90% 75%;
+    --primary-foreground: 221 60% 13%;
+    --secondary: 220 29% 22%;
+    --secondary-foreground: 215 38% 95%;
+    --muted: 220 28% 20%;
+    --muted-foreground: 214 25% 74%;
+    --accent: 216 41% 25%;
+    --accent-foreground: 215 84% 94%;
+    --border: 219 26% 30%;
+    --input: 219 25% 49%;
+    --ring: 214 90% 75%;
+    --chart-1: 214 90% 75%;
+    --glass: 220 35% 17%;
+    --canvas-tint: 217 50% 19%;
+  }
 
-    --secondary: 220 15% 20%; /* #2B303A */
-    --secondary-foreground: 213 30% 90%;
+  .navy-green {
+    --primary: 155 56% 67%;
+    --primary-foreground: 163 60% 11%;
+    --accent: 160 30% 24%;
+    --accent-foreground: 153 59% 93%;
+    --ring: 155 56% 67%;
+    --chart-1: 155 56% 67%;
+    --canvas-tint: 174 34% 17%;
+  }
 
-    --muted: 220 15% 20%;
-    --muted-foreground: 213 20% 65%; /* #828FA0 */
-
-    --accent: 125 50% 60%; /* #81C784 Muted Green - slightly brighter for dark */
-    --accent-foreground: 220 15% 10%; /* Dark text on accent */
-
-    --destructive: 0 65% 50%; 
-    --destructive-foreground: 0 0% 98%;
-
-    --border: 220 15% 25%; /* #343A46 */
-    --input: 220 15% 18%; /* #262A33 */
-    --ring: 207 75% 65%;
-    
-    --chart-1: 207 70% 60%;
-    --chart-2: 125 50% 55%;
-    --chart-3: 30 80% 65%;
-    --chart-4: 280 65% 65%;
-    --chart-5: 50 75% 55%;
-
-    --sidebar-background: 220 15% 12%; /* #1C2027 */
-    --sidebar-foreground: 213 30% 90%;
-    --sidebar-primary: 207 75% 65%;
-    --sidebar-primary-foreground: 220 15% 10%;
-    --sidebar-accent: 125 50% 60%; 
-    --sidebar-accent-foreground: 220 15% 10%;
-    --sidebar-border: 220 15% 22%;
-    --sidebar-ring: 207 75% 65%;
+  /* Keep the stored theme key so existing selections pick up the new palette. */
+  .navy-blue {
+    --background: 75 25% 9%;
+    --foreground: 54 29% 94%;
+    --card: 74 21% 14%;
+    --card-foreground: 54 29% 94%;
+    --popover: 74 22% 17%;
+    --popover-foreground: 54 29% 94%;
+    --primary: 65 34% 68%;
+    --primary-foreground: 72 33% 12%;
+    --secondary: 72 18% 22%;
+    --secondary-foreground: 54 29% 94%;
+    --muted: 74 17% 19%;
+    --muted-foreground: 62 17% 73%;
+    --accent: 67 25% 27%;
+    --accent-foreground: 56 37% 92%;
+    --border: 69 20% 31%;
+    --input: 69 21% 49%;
+    --ring: 65 34% 68%;
+    --chart-1: 65 34% 68%;
+    --glass: 73 21% 16%;
+    --canvas-tint: 67 29% 17%;
   }
 }
 
@@ -110,11 +210,132 @@ body {
   body {
     @apply bg-background text-foreground;
     font-size: 16px;
+    background-image: linear-gradient(150deg, hsl(var(--canvas-tint)), transparent 36rem);
   }
 }
 
 @media (max-width: 640px) {
   :root {
     font-size: 100%; /* Reset to standard 100% */
+  }
+}
+
+@layer components {
+  .skip-link { @apply sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-5 focus:py-3 focus:text-primary-foreground; }
+   .app-workspace { @apply mx-auto min-w-0 w-full max-w-[1536px] px-3 py-5 [overflow-wrap:anywhere] sm:px-6 sm:py-8; }
+  .page-eyebrow { @apply mb-2 text-xs font-medium text-primary; }
+  .page-title { @apply text-3xl font-semibold tracking-tight sm:text-[34px] sm:leading-tight; }
+  .page-description { @apply mt-2 max-w-2xl text-sm leading-6 text-muted-foreground sm:text-base; }
+   .workspace-panel { @apply rounded-lg border bg-card p-4 shadow-sm; }
+  .filter-field { @apply space-y-2; }
+  .filter-label { @apply text-xs font-semibold text-muted-foreground; }
+   .metric-card { @apply flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-4 text-left; }
+  button.metric-card { @apply transition-colors hover:border-primary/40 hover:bg-accent/30; }
+  .metric-card[aria-pressed='true'] { @apply border-primary bg-accent/50 ring-1 ring-primary; }
+  .app-workspace h1 { letter-spacing: -0.035em; }
+  /* These controls already provide a gap, including links rendered through Button. */
+  [data-button] > svg.lucide,
+  [data-button] > span > svg.lucide,
+  [role="menuitem"] > svg.lucide,
+  [role="tab"] > svg.lucide {
+    margin-inline: 0;
+    flex-shrink: 0;
+  }
+
+  [data-button] > span:has(> svg.lucide) {
+    display: inline-flex;
+    min-width: 0;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .app-workspace [role='tablist'] { @apply max-w-full; }
+}
+
+/* Keep high-traffic operational screens comfortable on touch devices. */
+@media (pointer: coarse) {
+  button:not([role='checkbox']):not([role='switch']), [role='combobox'] { min-height: 44px; }
+  a[data-button] { min-height: 44px; }
+  input, textarea, select { font-size: max(1rem, 1em); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+@media print {
+  .app-navigation, .app-topbar, .app-footer, .skip-link { display: none !important; }
+  .app-frame { display: block !important; }
+  .app-workspace { padding: 0; max-width: none; }
+  body { background: white; color: black; }
+}
+
+@layer components {
+  .glass-surface.glass-surface {
+    background-color: hsl(var(--glass));
+  }
+
+  @supports (backdrop-filter: blur(12px)) {
+    .glass-surface.glass-surface {
+      background-color: hsl(var(--glass) / 0.82);
+      backdrop-filter: blur(12px);
+    }
+  }
+
+  .app-frame {
+    display: grid;
+    grid-template-areas: "topbar" "main";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    min-height: 100dvh;
+  }
+
+  .app-topbar { grid-area: topbar; }
+  .app-body { grid-area: main; min-width: 0; }
+
+  @media (min-width: 1024px) {
+    .app-frame {
+      grid-template-areas: "nav topbar" "nav main";
+      grid-template-columns: 240px minmax(0, 1fr);
+    }
+
+    .app-navigation {
+      grid-area: nav;
+      position: sticky;
+      top: 0;
+      align-self: start;
+      height: 100dvh;
+      overflow-y: auto;
+      padding: 0 12px 16px;
+      border-right: 1px solid hsl(var(--border));
+    }
+  }
+
+  .navigation-link {
+    @apply relative flex min-h-9 items-center gap-3 rounded-lg px-3 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring;
+    transition: background-color 160ms ease-out, color 160ms ease-out;
+  }
+
+  .navigation-link[aria-current] {
+    @apply bg-accent text-accent-foreground;
+  }
+
+  .navigation-link::before {
+    content: "";
+    position: absolute;
+    inset: 8px auto 8px 0;
+    width: 3px;
+    border-radius: 4px;
+    background: hsl(var(--primary));
+    opacity: 0;
+    transform: scaleY(0.5);
+    transition: opacity 160ms ease-out, transform 160ms ease-out;
+  }
+
+  .navigation-link[aria-current]::before {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+
+  @media (pointer: coarse) {
+    .navigation-link, .workspace-nav-tabs .tabs__tab { min-height: 44px; }
   }
 }
