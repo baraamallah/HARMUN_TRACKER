@@ -165,10 +165,10 @@ export function AboutPageContent() {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                    {teamMembers.map((member, index) => (
+                    {teamMembers.map((member) => (
                         <Card
-                            key={index}
-                            className="group hover:shadow-lg transition-all duration-300 hover:-translate-y-1"
+                            key={member.email ?? `${member.name}-${member.role}`}
+                            className="group hover:shadow-lg transition-[box-shadow,transform] duration-300 hover:-translate-y-1"
                         >
                             <CardHeader className="text-center">
                                 <div className="mx-auto mb-4 h-20 w-20 rounded-full bg-gradient-to-br from-primary/20 to-primary/40 flex items-center justify-center">

@@ -1,9 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/use-auth';
-import { PlusCircle, Loader2, Users2 as UsersIcon, Layers, Trash2, Filter, Calendar, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Search, UserCheck, UserX, Coffee, Download, X } from 'lucide-react';
+import { PlusCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -13,24 +12,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from '@/components/ui/dropdown-menu';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { StaffMemberTable } from '@/components/staff/StaffMemberTable';
 import { StaffMemberForm } from '@/components/staff/StaffMemberForm';
 import type { StaffMember, StaffVisibleColumns, StaffAttendanceStatus } from '@/types';
@@ -40,91 +21,179 @@ import { ImportStaffCsvDialog } from '@/components/staff/ImportStaffCsvDialog';
 import { ExportStaffCsvButton } from '@/components/staff/ExportStaffCsvButton';
 import { ExportStaffExcelButton } from '@/components/staff/ExportStaffExcelButton';
 import { STAFF_BULK_STATUS_OPTIONS, ALL_STAFF_STATUS_FILTER_OPTIONS } from '@/lib/constants';
-import { PageHeader, MetricGrid, LiveStatus, Pagination } from '@/components/dashboard/Workspace';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useConferenceSettings } from '@/hooks/use-conference-settings';
 import { useStaffRoster } from '@/hooks/use-live-collection';
 import { useLiveData } from '@/hooks/use-live-data';
 import { setStaffAttendance, deleteRosterEntries, getSystemStaffTeams } from '@/lib/actions';
 import { filterStaffDirectory, safePage } from '@/lib/dashboard-filters';
+import {
+  RosterAuthGuardView,
+  RosterBulkActionsBar,
+  RosterDashboardHeader,
+  RosterSummaryBar,
+  type RosterSummaryMetric,
+} from '@/components/roster/RosterDashboardChrome';
+import { RosterPaginationBar } from '@/components/roster/RosterPaginationBar';
+import { RosterDeleteConfirmDialog } from '@/components/roster/RosterDeleteConfirmDialog';
+import { useRosterBulkActions } from '@/components/roster/useRosterBulkActions';
+import {
+  computeStaffStats,
+  filterStaffByQuickStatus,
+  pruneSelectedIds,
+  type StaffQuickStatusFilter,
+} from '@/components/roster/roster-helpers';
 
+const DEFAULT_STAFF_VISIBLE_COLUMNS: StaffVisibleColumns = {
+  selection: true,
+  avatar: true,
+  name: true,
+  role: true,
+  department: true,
+  team: true,
+  contactInfo: true,
+  status: true,
+  actions: true,
+};
+
+function buildStaffSummaryMetrics(stats: ReturnType<typeof computeStaffStats>): RosterSummaryMetric[] {
+  return [
+    { label: 'On Duty', value: stats.onDuty, valueClassName: 'text-green-600 dark:text-green-400' },
+    { label: 'Off Duty', value: stats.offDuty, valueClassName: 'text-red-600 dark:text-red-400' },
+    { label: 'Others', value: stats.others, valueClassName: 'text-amber-600 dark:text-amber-400' },
+  ];
+}
+
+interface StaffFiltersBarProps {
+  searchTerm: string;
+  onSearchTermChange: (value: string) => void;
+  quickStatusFilter: StaffQuickStatusFilter;
+  onQuickStatusFilterChange: (value: StaffQuickStatusFilter) => void;
+  selectedTeamFilter: string;
+  onTeamFilterChange: (value: string) => void;
+  systemStaffTeams: string[];
+  isLoading: boolean;
+}
+
+function StaffFiltersBar({
+  searchTerm,
+  onSearchTermChange,
+  quickStatusFilter,
+  onQuickStatusFilterChange,
+  selectedTeamFilter,
+  onTeamFilterChange,
+  systemStaffTeams,
+  isLoading,
+}: StaffFiltersBarProps) {
+  return (
+    <div className="flex flex-col gap-3">
+      <Input
+        placeholder="Search by name, role, department, team..."
+        value={searchTerm}
+        onChange={(e) => onSearchTermChange(e.target.value)}
+        className="w-full focus-visible:ring-primary"
+        disabled={isLoading}
+      />
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+        <Select
+          value={quickStatusFilter}
+          onValueChange={(value) => onQuickStatusFilterChange(value as StaffQuickStatusFilter)}
+          disabled={isLoading}
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue placeholder="Filter by status" />
+          </SelectTrigger>
+          <SelectContent>
+            {ALL_STAFF_STATUS_FILTER_OPTIONS.map((opt) => (
+              <SelectItem key={opt.status} value={opt.status}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={selectedTeamFilter} onValueChange={onTeamFilterChange} disabled={isLoading}>
+          <SelectTrigger className="w-full">
+            <SelectValue placeholder="Filter by team" />
+          </SelectTrigger>
+          <SelectContent>
+            {systemStaffTeams.map((team) => (
+              <SelectItem key={team} value={team}>
+                {team}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  );
+}
 
 export function StaffDashboardClient() {
   const teams = useLiveData(getSystemStaffTeams, 'workspace');
   const systemStaffTeams = ['All Teams', ...(teams.data ?? [])];
 
-  const router = useRouter();
   const { toast } = useToast();
   const { loggedInUser: user, permissions, authSessionLoading: isAuthLoading } = useAuth();
-  
-
+  const { currentDay } = useConferenceSettings();
 
   const [searchTerm, setSearchTerm] = React.useState('');
-  const [quickStatusFilter, setQuickStatusFilter] = React.useState<StaffAttendanceStatus | 'All' | 'Others'>('All');
+  const [quickStatusFilter, setQuickStatusFilter] = React.useState<StaffQuickStatusFilter>('All');
   const [selectedTeamFilter, setSelectedTeamFilter] = React.useState<string>('All Teams');
 
   const [isStaffFormOpen, setIsStaffFormOpen] = React.useState(false);
   const [staffToEdit, setStaffToEdit] = React.useState<StaffMember | null>(null);
+  const [rawSelectedIds, setRawSelectedIds] = React.useState<string[]>([]);
+  const [currentPage, setCurrentPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(10);
 
   const debouncedSearchTerm = useDebounce(searchTerm, 150);
   const live = useStaffRoster(!isAuthLoading && !!user);
   const isLoading = live.loading;
-  const staffMembers = React.useMemo(() => filterStaffDirectory(live.items, debouncedSearchTerm, selectedTeamFilter), [live.items, debouncedSearchTerm, selectedTeamFilter]);
   const fetchData = live.refresh;
 
-  const [visibleColumns, setVisibleColumns] = React.useState<StaffVisibleColumns>({
-    selection: true, avatar: true, name: true, role: true, department: true,
-    team: true, contactInfo: true, status: true, actions: true,
-  });
+  const staffMembers = React.useMemo(
+    () => filterStaffDirectory(live.items, debouncedSearchTerm, selectedTeamFilter),
+    [live.items, debouncedSearchTerm, selectedTeamFilter]
+  );
 
-  const [selectedStaffMemberIds, setSelectedStaffMemberIds] = React.useState<string[]>([]);
-  const [isBulkUpdating, setIsBulkUpdating] = React.useState(false);
-  const [isBulkDeleting, setIsBulkDeleting] = React.useState(false);
-  const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = React.useState(false);
+  const filteredStaffMembers = React.useMemo(
+    () => filterStaffByQuickStatus(staffMembers, quickStatusFilter),
+    [staffMembers, quickStatusFilter]
+  );
 
-  // Pagination state
-  const [currentPage, setCurrentPage] = React.useState(1);
-  const [pageSize, setPageSize] = React.useState(10);
+  const selectedStaffMemberIds = React.useMemo(
+    () => pruneSelectedIds(rawSelectedIds, filteredStaffMembers),
+    [rawSelectedIds, filteredStaffMembers]
+  );
 
-  React.useEffect(() => {
-    if (!isAuthLoading && !user) {
-      router.push('/auth/login?redirect=/staff');
-    }
-  }, [isAuthLoading, user, router]);
-  
-  // Client-side Others filter
-  const filteredStaffMembers = React.useMemo(() => {
-    if (quickStatusFilter === 'All') return staffMembers;
-    return staffMembers.filter(s => quickStatusFilter === 'Others' ? s.status === 'On Break' || s.status === 'Away' : s.status === quickStatusFilter);
-  }, [staffMembers, quickStatusFilter]);
-
-  // Pagination calculation
   const totalPages = Math.max(1, Math.ceil(filteredStaffMembers.length / pageSize));
-  React.useEffect(() => { setCurrentPage(page => safePage(page, filteredStaffMembers.length, pageSize)); }, [filteredStaffMembers.length, pageSize]);
-  React.useEffect(() => { setSelectedStaffMemberIds(ids => ids.filter(id => filteredStaffMembers.some(p => p.id === id))); }, [filteredStaffMembers]);
+  const effectivePage = safePage(currentPage, filteredStaffMembers.length, pageSize);
+
   const displayedStaffMembers = React.useMemo(() => {
-    const startIndex = (currentPage - 1) * pageSize;
-    const endIndex = startIndex + pageSize;
-    return filteredStaffMembers.slice(startIndex, endIndex);
-  }, [filteredStaffMembers, currentPage, pageSize]);
+    const startIndex = (effectivePage - 1) * pageSize;
+    return filteredStaffMembers.slice(startIndex, startIndex + pageSize);
+  }, [filteredStaffMembers, effectivePage, pageSize]);
 
-  // Reset to page 1 when filters change
-  React.useEffect(() => {
-    setCurrentPage(1);
-  }, [debouncedSearchTerm, selectedTeamFilter, quickStatusFilter, pageSize]);
+  const staffStats = React.useMemo(() => computeStaffStats(staffMembers), [staffMembers]);
 
-  const { currentDay } = useConferenceSettings();
+  const selectedIdSet = React.useMemo(
+    () => new Set(selectedStaffMemberIds),
+    [selectedStaffMemberIds]
+  );
+  const isAllStaffSelected =
+    displayedStaffMembers.length > 0 &&
+    displayedStaffMembers.every((s) => selectedIdSet.has(s.id));
 
-  // Calculate staff stats
-  const staffStats = React.useMemo(() => {
-    const total = staffMembers.length;
-    const onDuty = staffMembers.filter(s => s.status === 'On Duty').length;
-    const offDuty = staffMembers.filter(s => s.status === 'Off Duty').length;
-    const onBreak = staffMembers.filter(s => s.status === 'On Break').length;
-    const away = staffMembers.filter(s => s.status === 'Away').length;
-    const others = onBreak + away;
-    return { total, onDuty, offDuty, onBreak, away, others };
-  }, [staffMembers]);
+  const clearSelection = React.useCallback(() => setRawSelectedIds([]), []);
+  const bulk = useRosterBulkActions<StaffAttendanceStatus>({
+    selectedIds: selectedStaffMemberIds,
+    clearSelection,
+    entityLabel: 'staff member(s)',
+    onRefresh: fetchData,
+    toast,
+    updateStatus: (ids, status) =>
+      setStaffAttendance(ids, status, 'status', live.items[0]?.day ?? currentDay),
+    deleteEntries: (ids) => deleteRosterEntries('staff_members', ids),
+  });
 
   const handleAddStaffMember = () => {
     setStaffToEdit(null);
@@ -137,269 +206,100 @@ export function StaffDashboardClient() {
   };
 
   const handleSelectStaffMember = (staffMemberId: string, isSelected: boolean) => {
-    setSelectedStaffMemberIds(prev => isSelected ? [...prev, staffMemberId] : prev.filter(id => id !== staffMemberId));
+    setRawSelectedIds((prev) =>
+      isSelected ? [...prev, staffMemberId] : prev.filter((id) => id !== staffMemberId)
+    );
   };
 
   const handleSelectAllStaff = (isSelected: boolean) => {
-    setSelectedStaffMemberIds(isSelected ? displayedStaffMembers.map(s => s.id) : []);
-  };
-
-  const isAllStaffSelected = displayedStaffMembers.length > 0 && displayedStaffMembers.every(s => selectedStaffMemberIds.includes(s.id));
-
-  const handleBulkStatusUpdate = async (status: StaffAttendanceStatus) => {
-    if (selectedStaffMemberIds.length === 0) return;
-    setIsBulkUpdating(true);
-    try {
-      await setStaffAttendance(selectedStaffMemberIds, status, 'status', live.items[0]?.day ?? currentDay);
-      fetchData();
-      toast({ title: "Bulk Update Successful", description: `${selectedStaffMemberIds.length} staff member(s) updated to ${status}.` });
-      fetchData();
-      setSelectedStaffMemberIds([]);
-    } catch (error: any) {
-      console.error("Bulk staff update failed:", error);
-      toast({ title: "Bulk Update Failed", description: error.message, variant: "destructive" });
-    } finally {
-      setIsBulkUpdating(false);
-    }
-  };
-
-  const confirmBulkDelete = () => {
-    if (selectedStaffMemberIds.length === 0) return;
-    setIsBulkDeleteConfirmOpen(true);
-  };
-
-  const handleBulkDelete = async () => {
-    if (selectedStaffMemberIds.length === 0) return;
-    setIsBulkDeleting(true);
-    try {
-      await deleteRosterEntries('staff_members', selectedStaffMemberIds);
-      fetchData();
-      toast({ title: "Bulk Delete Successful", description: `${selectedStaffMemberIds.length} staff member(s) deleted.` });
-      fetchData();
-      setSelectedStaffMemberIds([]);
-    } catch (error: any) {
-      console.error("Bulk staff delete failed:", error);
-      toast({ title: "Bulk Delete Failed", description: error.message, variant: "destructive" });
-    } finally {
-      setIsBulkDeleting(false);
-      setIsBulkDeleteConfirmOpen(false);
-    }
+    setRawSelectedIds(isSelected ? displayedStaffMembers.map((s) => s.id) : []);
   };
 
   if (isAuthLoading || !user) {
-     return (
-        <div className="flex flex-col items-center justify-center min-h-[400px]">
-          <Loader2 className="h-16 w-16 animate-spin text-primary" />
-          <p className="mt-4 text-muted-foreground">Verifying authentication...</p>
-        </div>
-      );
+    return <RosterAuthGuardView isLoading={isAuthLoading} redirectPath="/staff" />;
   }
 
   return (
     <div className="flex flex-col gap-4 sm:gap-6 pb-4">
-      <div className="flex flex-col gap-3">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Staff Management</h1>
-            <p className="text-sm sm:text-base text-muted-foreground">Manage staff members, their roles, teams, and status.</p>
+      <RosterDashboardHeader
+        title="Staff Management"
+        description="Manage staff members, their roles, teams, and status."
+        actionsMenuContent={
+          <div className="flex flex-col gap-2">
+            <ImportStaffCsvDialog onImportSuccess={fetchData} />
+            <ExportStaffExcelButton staffMembers={staffMembers} />
+            <ExportStaffCsvButton staffMembers={staffMembers} />
+            <Button
+              onClick={handleAddStaffMember}
+              disabled={!permissions?.canCreateStaff}
+              className="w-full"
+            >
+              <PlusCircle className="mr-2 h-4 w-4" /> Add Staff Member
+            </Button>
           </div>
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-green-100 dark:bg-green-900/30 border border-green-300 dark:border-green-700">
-            <div className="h-2 w-2 rounded-full bg-green-500 animate-pulse" />
-            <span className="text-xs font-medium text-green-700 dark:text-green-300">Auto-refresh</span>
-          </div>
-        </div>
-        <div className="flex gap-2 flex-wrap">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="w-full sm:w-auto">
-                <Layers className="mr-2 h-4 w-4" /> Actions
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-72 p-2">
-              <div className="flex flex-col gap-2">
-                <ImportStaffCsvDialog onImportSuccess={fetchData} />
-                <ExportStaffExcelButton staffMembers={staffMembers} />
-                <ExportStaffCsvButton staffMembers={staffMembers} />
-                <Button onClick={handleAddStaffMember} disabled={!permissions?.canCreateStaff} className="w-full">
-                  <PlusCircle className="mr-2 h-4 w-4" /> Add Staff Member
-                </Button>
-              </div>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
+        }
+      />
 
       <div className="p-3 sm:p-4 border rounded-lg shadow-sm bg-card space-y-3 sm:space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b">
-          <div className="flex items-center gap-2">
-            <Calendar className="h-5 w-5 text-orange-500 flex-shrink-0" />
-            <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2">
-              <span className="text-xs sm:text-sm font-medium text-muted-foreground">Conference Day:</span>
-              <span className="text-lg sm:text-xl font-bold text-foreground">
-                {currentDay === 'day1' ? 'Day 1' : 'Day 2'}
-              </span>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 sm:gap-4">
-            <div>
-              <div className="text-xs sm:text-sm text-muted-foreground mb-1">Staff Status</div>
-              <div className="flex gap-3 sm:gap-4">
-                <div>
-                  <span className="text-xs text-muted-foreground">On Duty:</span>
-                  <span className="ml-1 text-sm font-bold text-green-600 dark:text-green-400">
-                    {staffStats.onDuty}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-xs text-muted-foreground">Off Duty:</span>
-                  <span className="ml-1 text-sm font-bold text-red-600 dark:text-red-400">
-                    {staffStats.offDuty}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-xs text-muted-foreground">Others:</span>
-                  <span className="ml-1 text-sm font-bold text-amber-600 dark:text-amber-400">
-                    {staffStats.others}
-                  </span>
-                </div>
-              </div>
-            </div>
-            <div className="hidden sm:flex items-center gap-2 text-sm text-muted-foreground border-l pl-4">
-              <Filter className="h-4 w-4" />
-              <span>Filters</span>
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-col gap-3">
-          <Input
-            placeholder="Search by name, role, department, team..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full focus-visible:ring-primary"
-            disabled={isLoading}
-          />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
-            <Select value={quickStatusFilter} onValueChange={(value) => setQuickStatusFilter(value as StaffAttendanceStatus | 'All' | 'Others')} disabled={isLoading}>
-              <SelectTrigger className="w-full"><SelectValue placeholder="Filter by status" /></SelectTrigger>
-              <SelectContent>
-                {ALL_STAFF_STATUS_FILTER_OPTIONS.map((opt) => <SelectItem key={opt.status} value={opt.status}>{opt.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <Select value={selectedTeamFilter} onValueChange={setSelectedTeamFilter} disabled={isLoading}>
-              <SelectTrigger className="w-full"><SelectValue placeholder="Filter by team" /></SelectTrigger>
-              <SelectContent>
-                {systemStaffTeams.map((team) => <SelectItem key={team} value={team}>{team}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-        {selectedStaffMemberIds.length > 0 && (
-            <div className="border-t pt-3 sm:pt-4 flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-4">
-                <span className="text-sm font-semibold text-muted-foreground">{selectedStaffMemberIds.length} selected</span>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" disabled={isBulkUpdating || isBulkDeleting || (!permissions?.canEditStaff && !permissions?.canDeleteStaff)}>
-                      <Layers className="mr-2 h-4 w-4" /> Bulk Actions
-                      {(isBulkUpdating || isBulkDeleting) && <Loader2 className="ml-2 h-4 w-4 animate-spin" />}
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start">
-                    <DropdownMenuLabel>Set status for selected to:</DropdownMenuLabel>
-                    {STAFF_BULK_STATUS_OPTIONS.map(opt => (
-                      <DropdownMenuItem key={opt.status} onClick={() => handleBulkStatusUpdate(opt.status)} disabled={isBulkUpdating || !permissions?.canEditStaff}>
-                        <opt.icon className="mr-2 h-4 w-4" /> {opt.label}
-                      </DropdownMenuItem>
-                    ))}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={confirmBulkDelete} disabled={isBulkDeleting || !permissions?.canDeleteStaff} className="text-destructive focus:bg-destructive/10 focus:text-destructive">
-                      <Trash2 className="mr-2 h-4 w-4" /> Delete Selected
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-            </div>
-        )}
+        <RosterSummaryBar
+          currentDay={currentDay}
+          summaryTitle="Staff Status"
+          metrics={buildStaffSummaryMetrics(staffStats)}
+        />
+        <StaffFiltersBar
+          searchTerm={searchTerm}
+          onSearchTermChange={(value) => {
+            setSearchTerm(value);
+            setCurrentPage(1);
+          }}
+          quickStatusFilter={quickStatusFilter}
+          onQuickStatusFilterChange={(value) => {
+            setQuickStatusFilter(value);
+            setCurrentPage(1);
+          }}
+          selectedTeamFilter={selectedTeamFilter}
+          onTeamFilterChange={(value) => {
+            setSelectedTeamFilter(value);
+            setCurrentPage(1);
+          }}
+          systemStaffTeams={systemStaffTeams}
+          isLoading={isLoading}
+        />
+        <RosterBulkActionsBar
+          selectedCount={selectedStaffMemberIds.length}
+          isBulkUpdating={bulk.isBulkUpdating}
+          isBulkDeleting={bulk.isBulkDeleting}
+          canEdit={Boolean(permissions?.canEditStaff)}
+          canDelete={Boolean(permissions?.canDeleteStaff)}
+          statusOptions={STAFF_BULK_STATUS_OPTIONS}
+          onBulkStatusUpdate={bulk.handleBulkStatusUpdate}
+          onConfirmBulkDelete={() => bulk.setIsBulkDeleteConfirmOpen(true)}
+        />
       </div>
 
       <StaffMemberTable
         staffMembers={displayedStaffMembers}
         isLoading={isLoading}
         onEditStaffMember={handleEditStaffMember}
-        visibleColumns={visibleColumns}
+        visibleColumns={DEFAULT_STAFF_VISIBLE_COLUMNS}
         selectedStaffMembers={selectedStaffMemberIds}
         onSelectStaffMember={handleSelectStaffMember}
         onSelectAll={handleSelectAllStaff}
         isAllSelected={isAllStaffSelected}
       />
 
-      {/* Pagination Controls */}
       {!isLoading && filteredStaffMembers.length > 0 && (
-        <div className="flex flex-col md:flex-row md:flex-wrap items-center justify-between gap-4 px-2 py-4 border-t bg-muted/20 rounded-xl">
-          <div className="flex items-center gap-2 order-2 sm:order-1">
-            <span className="text-xs sm:text-sm text-muted-foreground font-medium">
-              Showing <span className="text-foreground font-bold">{((currentPage - 1) * pageSize) + 1}</span> to <span className="text-foreground font-bold">{Math.min(currentPage * pageSize, filteredStaffMembers.length)}</span> of <span className="text-foreground font-bold">{filteredStaffMembers.length}</span>
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-6 order-1 sm:order-2 w-full sm:w-auto">
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground font-bold uppercase tracking-wider hidden xs:inline">Lines:</span>
-              <Select value={pageSize.toString()} onValueChange={(val) => setPageSize(Number(val))}>
-                <SelectTrigger className="w-[70px] min-h-8 text-xs font-bold border-2">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {[5, 10, 25, 50, 100].map(v => <SelectItem key={v} value={v.toString()}>{v}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-center gap-1 bg-background border-2 rounded-xl p-0.5 shadow-sm">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 rounded-lg"
-                onClick={() => setCurrentPage(1)}
-                disabled={currentPage === 1}
-                title="First Page"
-              >
-                <ChevronsLeft className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 rounded-lg"
-                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-                title="Previous Page"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-              <div className="px-3 flex items-center gap-1 font-mono text-xs font-black bg-muted/50 h-8 rounded-md border shadow-inner">
-                <span className="text-primary">{currentPage}</span>
-                <span className="text-muted-foreground">/</span>
-                <span>{totalPages}</span>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 rounded-lg"
-                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
-                title="Next Page"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 rounded-lg"
-                onClick={() => setCurrentPage(totalPages)}
-                disabled={currentPage === totalPages}
-                title="Last Page"
-              >
-                <ChevronsRight className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-        </div>
+        <RosterPaginationBar
+          currentPage={effectivePage}
+          totalPages={totalPages}
+          pageSize={pageSize}
+          totalItems={filteredStaffMembers.length}
+          onPageChange={setCurrentPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setCurrentPage(1);
+          }}
+        />
       )}
 
       <StaffMemberForm
@@ -407,25 +307,18 @@ export function StaffDashboardClient() {
         onOpenChange={setIsStaffFormOpen}
         staffMemberToEdit={staffToEdit}
         onFormSubmitSuccess={fetchData}
-        staffTeams={systemStaffTeams.filter(t => t !== 'All Teams')}
+        staffTeams={systemStaffTeams.filter((t) => t !== 'All Teams')}
       />
 
-      <AlertDialog open={isBulkDeleteConfirmOpen} onOpenChange={setIsBulkDeleteConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Confirm Bulk Deletion</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to permanently delete {selectedStaffMemberIds.length} selected staff member(s)? This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isBulkDeleting}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleBulkDelete} disabled={isBulkDeleting} className="bg-destructive hover:bg-destructive/90">
-              {isBulkDeleting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Deleting...</> : 'Yes, Delete Selected'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <RosterDeleteConfirmDialog
+        open={bulk.isBulkDeleteConfirmOpen}
+        onOpenChange={bulk.setIsBulkDeleteConfirmOpen}
+        title="Confirm Bulk Deletion"
+        description={`Are you sure you want to permanently delete ${selectedStaffMemberIds.length} selected staff member(s)? This action cannot be undone.`}
+        confirmLabel="Yes, Delete Selected"
+        isDeleting={bulk.isBulkDeleting}
+        onConfirm={bulk.handleBulkDelete}
+      />
     </div>
   );
 }

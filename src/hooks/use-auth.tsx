@@ -3,8 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { getAccount } from '@/lib/accounts';
-import { getSupabase, requireData, supabaseConfigured } from '@/lib/supabase';
-import { logUserAction } from '@/lib/logging';
+import { getSupabase, supabaseConfigured } from '@/lib/supabase';
 import type { AdminManagedUser, UserRole } from '@/types';
 import { useLiveData } from './use-live-data';
 
@@ -19,18 +18,6 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-export async function signIn(email: string, password: string) {
-  const { data, error } = await getSupabase().auth.signInWithPassword({ email: email.trim(), password });
-  if (error) throw error;
-  if (!data.session) throw new Error('Sign-in did not create a session. Try again.');
-  void logUserAction('login', 'authentication');
-}
-
-export async function signOut() {
-  await Promise.race([logUserAction('logout', 'authentication'), new Promise(resolve => setTimeout(resolve, 350))]);
-  requireData({ data: null, error: (await getSupabase().auth.signOut({ scope: 'local' })).error });
-}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);

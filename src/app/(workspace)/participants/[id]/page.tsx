@@ -1,31 +1,29 @@
-
 'use client';
 
 import * as React from 'react';
 import { useParams } from 'next/navigation';
-import Link from 'next/link';
+import { Info, StickyNote, UserCircle } from 'lucide-react';
 import type { AttendanceStatus } from '@/types';
 import { useAuth } from '@/hooks/use-auth';
 import { useLiveData } from '@/hooks/use-live-data';
 import { useConferenceSettings } from '@/hooks/use-conference-settings';
 import { useToast } from '@/hooks/use-toast';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
 import { AttendanceStatusBadge } from '@/components/participants/AttendanceStatusBadge';
 import { ParticipantForm } from '@/components/participants/ParticipantForm';
-import { getSystemSchools, getSystemCommittees, getParticipantById, setParticipantAttendance } from '@/lib/actions';
-import { ArrowLeft, Edit, Loader2, UserCircle, Info, StickyNote, CheckCircle, XCircle, Coffee, UserRound, Wrench, LogOutIcon, AlertOctagon, ChevronDown, BookUser, Mail, Phone, Landmark, GraduationCap, Globe, RefreshCw } from 'lucide-react';
-import { format, parseISO, isValid } from 'date-fns';
+import { ProfileActionsFooter } from '@/components/profiles/ProfileActionsFooter';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+  ProfileLoadingSkeleton,
+  ProfileNotFound,
+  ProfilePageFrame,
+  ProfileSummaryCard,
+  ProfileTextCard,
+} from '@/components/profiles/ProfileShell';
+import {
+  buildParticipantDetails,
+  buildParticipantTimestamps,
+  PARTICIPANT_ATTENDANCE_OPTIONS,
+} from '@/components/profiles/profile-helpers';
+import { getParticipantById, getSystemCommittees, getSystemSchools, setParticipantAttendance } from '@/lib/actions';
 
 export default function ParticipantProfilePage() {
   const params = useParams();
@@ -38,6 +36,7 @@ export default function ParticipantProfilePage() {
   const participant = live.data;
   const isLoading = live.loading;
   const fetchParticipantData = live.refresh;
+
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [isParticipantFormOpen, setIsParticipantFormOpen] = React.useState(false);
   const schools = useLiveData(getSystemSchools, 'workspace').data ?? [];
@@ -45,7 +44,7 @@ export default function ParticipantProfilePage() {
   const { restroomThreshold } = useConferenceSettings();
 
   const handleFormSubmitSuccess = () => {
-    fetchParticipantData(); // Re-fetch without full loading state
+    fetchParticipantData();
     setIsParticipantFormOpen(false);
   };
 
@@ -59,217 +58,107 @@ export default function ParticipantProfilePage() {
         title: 'Attendance Updated',
         description: `${participant.name}'s status set to ${status}.`,
       });
-    } catch (error: any) {
-      console.error("Client-side Error marking attendance on profile page: ", error);
+    } catch (error: unknown) {
+      console.error('Client-side Error marking attendance on profile page: ', error);
+      const message = error instanceof Error ? error.message : 'An unknown error occurred while updating attendance.';
       toast({
         title: 'Error Updating Attendance',
-        description: error.message || 'An unknown error occurred while updating attendance.',
+        description: message,
         variant: 'destructive',
       });
-       fetchParticipantData(); // Refresh data on error
+      fetchParticipantData();
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const attendanceOptions: { status: AttendanceStatus; label: string; icon: React.ElementType }[] = [
-    { status: 'Present', label: 'Present', icon: CheckCircle },
-    { status: 'Absent', label: 'Absent', icon: XCircle },
-    { status: 'Present On Account', label: 'Present (On Account)', icon: AlertOctagon },
-    { status: 'In Break', label: 'In Break', icon: Coffee },
-    { status: 'Restroom Break', label: 'Restroom Break', icon: UserRound },
-    { status: 'Technical Issue', label: 'Technical Issue', icon: Wrench },
-    { status: 'Stepped Out', label: 'Stepped Out', icon: LogOutIcon },
-  ];
-
-
-  if (isLoading) { // Show full page skeleton only on initial load
-    return (
-      <div className="container mx-auto p-4 md:p-8 animate-pulse">
-        <Skeleton className="h-8 w-32 mb-2" />
-        <Skeleton className="h-6 w-48 mb-6" />
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="md:col-span-1 space-y-6">
-            <Skeleton className="h-40 w-full rounded-lg" />
-            <Skeleton className="h-64 w-full rounded-lg" />
-          </div>
-          <div className="md:col-span-2 space-y-6">
-            <Skeleton className="h-32 w-full rounded-lg" />
-            <Skeleton className="h-32 w-full rounded-lg" />
-          </div>
-        </div>
-      </div>
-    );
+  if (isLoading) {
+    return <ProfileLoadingSkeleton secondaryCard />;
   }
 
   if (!participant) {
     return (
-      <div className="container mx-auto p-4 md:p-8 text-center">
-        <UserCircle className="h-32 w-32 mx-auto text-muted-foreground mb-4" data-ai-hint="error user" />
-        <h1 className="text-2xl font-bold">Participant Not Found</h1>
-        <p className="text-muted-foreground mb-6">The participant you are looking for does not exist or could not be loaded.</p>
-        <Button asChild variant="outline">
-          <Link href="/"><span><ArrowLeft className="mr-2 h-4 w-4" /> Back to Dashboard</span></Link>
-        </Button>
-      </div>
+      <ProfileNotFound
+        icon={UserCircle}
+        title="Participant Not Found"
+        description="The participant you are looking for does not exist or could not be loaded."
+        backHref="/"
+        backLabel="Back to Dashboard"
+      />
     );
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
-      <Button asChild variant="outline" className="mb-6 hover:bg-accent transition-colors">
-       <Link href="/"><span><ArrowLeft className="mr-2 h-4 w-4" /> Back to Dashboard</span></Link>
-     </Button>
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
-        <section aria-labelledby="participant-info-heading" className="lg:col-span-1 space-y-6">
-          <Card className="shadow-sm data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95">
-            <CardHeader className="items-center text-center p-6">
-              <Avatar className="h-32 w-32 border-4 border-primary mb-4 ring-2 ring-primary/30 ring-offset-2 ring-offset-background">
-                <AvatarImage src={participant.imageUrl} alt={`${participant.name}'s avatar`} data-ai-hint="person avatar large" />
-                <AvatarFallback className="text-4xl">{participant.name.substring(0, 2).toUpperCase()}</AvatarFallback>
-              </Avatar>
-              <h1 id="participant-info-heading" className="break-words text-3xl font-semibold">{participant.name}</h1>
-              <div className="mt-2">
-                <AttendanceStatusBadge 
-                  status={participant.status} 
-                  restroomBreakStartTime={participant.restroomBreakStartTime} 
-                  restroomThreshold={restroomThreshold}
-                />
-              </div>
-            </CardHeader>
-            <CardContent className="text-sm space-y-3 px-6 pb-6">
-              <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-1">
-                <span className="font-medium text-muted-foreground flex items-center"><Info className="mr-2 h-4 w-4 text-primary/70" />Participant ID:</span>
-                <span className="min-w-0 break-all text-right font-mono text-xs">{participant.id}</span>
-              </div>
-              <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-1">
-                <span className="font-medium text-muted-foreground flex items-center"><Landmark className="mr-2 h-4 w-4 text-primary/70" />School:</span>
-                <span className="text-right">{participant.school}</span>
-              </div>
-              <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-1">
-                <span className="font-medium text-muted-foreground flex items-center"><BookUser className="mr-2 h-4 w-4 text-primary/70" />Committee:</span>
-                <span className="text-right">{participant.committee}</span>
-              </div>
-              <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-1">
-                <span className="font-medium text-muted-foreground flex items-center"><Globe className="mr-2 h-4 w-4 text-primary/70" />Country:</span>
-                <span className="text-right">{participant.country || 'Not set'}</span>
-              </div>
-              <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-1">
-                <span className="font-medium text-muted-foreground flex items-center"><GraduationCap className="mr-2 h-4 w-4 text-primary/70" />Class/Grade:</span>
-                <span className="text-right">{participant.classGrade || 'Not set'}</span>
-              </div>
-              <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-1">
-                <span className="font-medium text-muted-foreground flex items-center"><Mail className="mr-2 h-4 w-4 text-primary/70" />Email:</span>
-                <span className="text-right break-all">{participant.email || 'Not set'}</span>
-              </div>
-              <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-1">
-                <span className="font-medium text-muted-foreground flex items-center"><Phone className="mr-2 h-4 w-4 text-primary/70" />Phone:</span>
-                <span className="text-right">{participant.phone || 'Not set'}</span>
-              </div>
-               <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs">
-                <span className="font-medium text-muted-foreground">Profile Created:</span>
-                <span className="text-right">
-                  {participant.createdAt && typeof participant.createdAt === 'string' && isValid(parseISO(participant.createdAt)) ? format(parseISO(participant.createdAt), 'PP p') : 'N/A'}
-                </span>
-              </div>
-              <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs">
-                <span className="font-medium text-muted-foreground">Last Updated:</span>
-                <span className="text-right">
-                  {participant.updatedAt && typeof participant.updatedAt === 'string' && isValid(parseISO(participant.updatedAt)) ? format(parseISO(participant.updatedAt), 'PP p') : 'N/A'}
-                </span>
-              </div>
-              {participant.attended && participant.checkInTime && typeof participant.checkInTime === 'string' && isValid(parseISO(participant.checkInTime)) && (
-                <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-green-600 dark:text-green-400">
-                    <span className="font-medium">Checked In:</span>
-                    <span className="text-right">{format(parseISO(participant.checkInTime), 'PPpp')}</span>
-                </div>
-              )}
-            </CardContent>
-            <CardFooter className="p-4 flex flex-col gap-2 border-t">
-               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" className="w-full" disabled={isSubmitting || isLoading} aria-haspopup="true" aria-expanded="false" aria-label="Change attendance status">
-                    <ChevronDown className="mr-2 h-4 w-4" />
-                    Change Attendance Status
-                    {isSubmitting && <Loader2 className="ml-2 h-4 w-4 animate-spin" />}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="center" className="w-60">
-                  <DropdownMenuLabel>Mark Attendance</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  {attendanceOptions.map(opt => (
-                    <DropdownMenuItem
-                      key={opt.status}
-                      onClick={() => handleMarkAttendanceClientSide(opt.status)}
-                      disabled={isSubmitting || isLoading || participant.status === opt.status}
-                      className={participant.status === opt.status ? "bg-accent/50 text-accent-foreground" : ""}
-                      aria-label={`Mark as ${opt.label}`}
-                    >
-                      <opt.icon className="mr-2 h-4 w-4" />
-                      {opt.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <Button onClick={() => setIsParticipantFormOpen(true)} className="w-full" aria-label="Edit participant details" disabled={isLoading || isSubmitting || !permissions?.canEditParticipants}>
-                <Edit className="mr-2 h-4 w-4" /> Edit Participant Details
-              </Button>
-              <Button
-                variant="outline"
-                className="w-full"
-                onClick={() => fetchParticipantData()}
-                disabled={isLoading || isSubmitting}
-                aria-label="Refresh participant data"
-              >
-                {isLoading && !isSubmitting ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <RefreshCw className="mr-2 h-4 w-4" />
-                )}
-                Refresh Data
-              </Button>
-            </CardFooter>
-          </Card>
-        </section>
-
-        <section aria-labelledby="participant-details-heading" className="lg:col-span-2 space-y-6">
-          <Card className="shadow-sm data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95">
-            <CardHeader>
-              <CardTitle id="participant-notes-heading" className="flex items-center text-xl"><StickyNote className="mr-3 h-6 w-6 text-primary" />Participant Notes</CardTitle>
-              <CardDescription>Private notes and observations about the participant.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              {participant.notes ? (
-                <p className="text-sm whitespace-pre-wrap p-3 bg-muted/50 rounded-md min-h-[80px]">{participant.notes}</p>
-              ) : (
-                <p className="text-sm text-muted-foreground italic p-3 bg-muted/50 rounded-md min-h-[80px]">No notes recorded for this participant.</p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="shadow-sm data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95">
-            <CardHeader>
-              <CardTitle id="participant-additional-details-heading" className="flex items-center text-xl"><Info className="mr-3 h-6 w-6 text-primary" />Additional Details</CardTitle>
-              <CardDescription>Other relevant information.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              {participant.additionalDetails ? (
-                <p className="text-sm whitespace-pre-wrap p-3 bg-muted/50 rounded-md min-h-[80px]">{participant.additionalDetails}</p>
-              ) : (
-                <p className="text-sm text-muted-foreground italic p-3 bg-muted/50 rounded-md min-h-[80px]">No additional details provided.</p>
-              )}
-            </CardContent>
-          </Card>
-        </section>
-      </div>
-      <ParticipantForm
-        isOpen={isParticipantFormOpen}
-        onOpenChange={setIsParticipantFormOpen}
-        participantToEdit={participant}
-        schools={schools}
-        committees={committees}
-        onFormSubmitSuccess={handleFormSubmitSuccess}
-      />
-    </div>
+    <ProfilePageFrame
+      backHref="/"
+      backLabel="Back to Dashboard"
+      leftColumn={
+        <ProfileSummaryCard
+          sectionLabelledBy="participant-info-heading"
+          headingId="participant-info-heading"
+          name={participant.name}
+          imageUrl={participant.imageUrl}
+          badge={
+            <AttendanceStatusBadge
+              status={participant.status}
+              restroomBreakStartTime={participant.restroomBreakStartTime}
+              restroomThreshold={restroomThreshold}
+            />
+          }
+          details={buildParticipantDetails(participant)}
+          timestamps={buildParticipantTimestamps(participant)}
+          footer={
+            <ProfileActionsFooter
+              options={PARTICIPANT_ATTENDANCE_OPTIONS}
+              currentStatus={participant.status}
+              triggerLabel="Change Attendance Status"
+              triggerAriaLabel="Change attendance status"
+              menuLabel="Mark Attendance"
+              menuWidthClass="w-60"
+              editLabel="Edit Participant Details"
+              editAriaLabel="Edit participant details"
+              refreshAriaLabel="Refresh participant data"
+              canEdit={Boolean(permissions?.canEditParticipants)}
+              isLoading={isLoading}
+              isSubmitting={isSubmitting}
+              onSelectStatus={handleMarkAttendanceClientSide}
+              onEdit={() => setIsParticipantFormOpen(true)}
+              onRefresh={fetchParticipantData}
+            />
+          }
+        />
+      }
+      rightSectionLabelledBy="participant-details-heading"
+      rightColumn={
+        <>
+          <ProfileTextCard
+            headingId="participant-notes-heading"
+            title="Participant Notes"
+            description="Private notes and observations about the participant."
+            icon={StickyNote}
+            content={participant.notes}
+            emptyMessage="No notes recorded for this participant."
+          />
+          <ProfileTextCard
+            headingId="participant-additional-details-heading"
+            title="Additional Details"
+            description="Other relevant information."
+            icon={Info}
+            content={participant.additionalDetails}
+            emptyMessage="No additional details provided."
+          />
+        </>
+      }
+      dialog={
+        <ParticipantForm
+          isOpen={isParticipantFormOpen}
+          onOpenChange={setIsParticipantFormOpen}
+          participantToEdit={participant}
+          schools={schools}
+          committees={committees}
+          onFormSubmitSuccess={handleFormSubmitSuccess}
+        />
+      }
+    />
   );
 }

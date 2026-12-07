@@ -653,13 +653,6 @@ const SidebarMenuSkeleton = React.forwardRef<
     showIcon?: boolean
   }
 >(({ className, showIcon = false, ...props }, ref) => {
-  const [clientWidth, setClientWidth] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    // Generate random width only on the client after mount
-    setClientWidth(`${Math.floor(Math.random() * 40) + 50}%`);
-  }, []);
-
   return (
     <div
       ref={ref}
@@ -676,13 +669,7 @@ const SidebarMenuSkeleton = React.forwardRef<
       <Skeleton
         className="h-4 flex-1 max-w-[--skeleton-width]"
         data-sidebar="menu-skeleton-text"
-        style={
-          clientWidth ? {
-            "--skeleton-width": clientWidth,
-          } as React.CSSProperties : {
-            "--skeleton-width": "75%", // Default width before client-side effect
-          } as React.CSSProperties
-        }
+        style={{ "--skeleton-width": "75%" } as React.CSSProperties}
       />
     </div>
   )

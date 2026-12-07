@@ -1,34 +1,30 @@
 'use client';
 
-import { useState, useTransition, ChangeEvent, DragEvent, useMemo, useEffect } from 'react';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
+import { useState, useTransition, useRef } from 'react';
 import { readRosterCsv } from '@/lib/roster-csv';
 import { useToast } from '@/hooks/use-toast';
-import { UploadCloud, AlertTriangle, Info, Loader2, FileText, CheckCircle, XCircle, ArrowRight, School, Users, Download } from 'lucide-react';
-import { importParticipants, validateParticipantImportData, type ParticipantImportValidationResult } from '@/lib/actions';
-import type { Participant } from '@/types';
+import { AlertTriangle, School, Users } from 'lucide-react';
+import {
+  importParticipants,
+  validateParticipantImportData,
+  type ParticipantImportValidationResult,
+} from '@/lib/actions';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { v4 as uuidv4 } from 'uuid';
-import { Progress } from '@/components/ui/progress';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Separator } from '@/components/ui/separator';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-
-// --- Types ---
-type ImportStep = 'upload' | 'preview' | 'importing' | 'complete';
+import { RosterImportDialogShell, type RosterImportStep } from '@/components/roster/RosterImportDialogShell';
+import {
+  RosterCsvFormatGuide,
+  RosterImportCompleteView,
+  RosterImportDropzone,
+  RosterImportFileSummary,
+  RosterImportingView,
+} from '@/components/roster/RosterImportSteps';
 
 interface ParsedParticipantCsvRow {
+  _rowKey: string;
   id?: string;
   name?: string;
   school?: string;
@@ -53,10 +49,131 @@ interface ImportSummary {
   addedCommittees: string[];
 }
 
-// --- Main Component ---
+function buildParticipantImportPayload(parsedData: ParsedParticipantCsvRow[]) {
+  return parsedData.flatMap((row) => {
+    const name = row.name?.trim();
+    const school = row.school?.trim();
+    const committee = row.committee?.trim();
+    if (!name || !school || !committee) return [];
+    return [{
+      id: row.id?.trim() || uuidv4(),
+      name,
+      school,
+      committee,
+      country: row.country?.trim() || '',
+      classGrade: (row.classgrade || row.class || row.grade || '').trim(),
+      email: row.email?.trim() || '',
+      phone: row.phone?.trim() || '',
+      notes: row.notes?.trim() || '',
+      additionalDetails: row.additionaldetails?.trim() || '',
+    }];
+  });
+}
+
+function ParticipantCsvFormatGuide() {
+  return (
+    <RosterCsvFormatGuide
+      requiredHeaders={
+        <>
+          Ensure your CSV file has the headers:{' '}
+          <code className="text-xs font-mono p-1 rounded-sm bg-background">name</code>,{' '}
+          <code className="text-xs font-mono p-1 rounded-sm bg-background">school</code>, and{' '}
+          <code className="text-xs font-mono p-1 rounded-sm bg-background">committee</code>.
+        </>
+      }
+      optionalHeaders={
+        <>
+          Optional headers include:{' '}
+          <code className="text-xs font-mono p-1 rounded-sm bg-background">country</code>,{' '}
+          <code className="text-xs font-mono p-1 rounded-sm bg-background">classgrade</code>,{' '}
+          <code className="text-xs font-mono p-1 rounded-sm bg-background">email</code>, etc.
+        </>
+      }
+      templateHref="/participants_template.csv"
+    />
+  );
+}
+
+interface ParticipantImportPreviewProps {
+  fileName: string | undefined;
+  parsedData: ParsedParticipantCsvRow[];
+  validationResult: ParticipantImportValidationResult | null;
+  addNews: boolean;
+  onAddNewsChange: (value: boolean) => void;
+}
+
+function ParticipantImportPreview({
+  fileName,
+  parsedData,
+  validationResult,
+  addNews,
+  onAddNewsChange,
+}: ParticipantImportPreviewProps) {
+  const hasNewSchools = Boolean(validationResult && validationResult.detectedNewSchools.length > 0);
+  const hasNewCommittees = Boolean(
+    validationResult && validationResult.detectedNewCommittees.length > 0
+  );
+
+  return (
+    <div>
+      <RosterImportFileSummary fileName={fileName} recordCount={parsedData.length} />
+      {(hasNewSchools || hasNewCommittees) && validationResult && (
+        <Alert className="mb-4">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle>New System Items Detected!</AlertTitle>
+          <AlertDescription>
+            <p>Your CSV contains schools or committees that are not in the system yet.</p>
+            {hasNewSchools && (
+              <p className="mt-2">
+                <strong>New Schools:</strong> {validationResult.detectedNewSchools.join(', ')}
+              </p>
+            )}
+            {hasNewCommittees && (
+              <p className="mt-1">
+                <strong>New Committees:</strong> {validationResult.detectedNewCommittees.join(', ')}
+              </p>
+            )}
+            <div className="flex items-center space-x-2 mt-4">
+              <Checkbox
+                id="add-new-items"
+                checked={addNews}
+                onCheckedChange={(c) => onAddNewsChange(Boolean(c.valueOf()))}
+              />
+              <Label htmlFor="add-new-items" className="text-sm font-medium leading-none">
+                Create these new items during import
+              </Label>
+            </div>
+          </AlertDescription>
+        </Alert>
+      )}
+      <h5 className="font-semibold mb-2">Data Preview (First 5 Rows)</h5>
+      <div className="border rounded-md">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>School</TableHead>
+              <TableHead>Committee</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {parsedData.slice(0, 5).map((row) => (
+              <TableRow key={row._rowKey}>
+                <TableCell>{row.name}</TableCell>
+                <TableCell>{row.school}</TableCell>
+                <TableCell>{row.committee}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  );
+}
+
 export function ImportCsvDialog({ onImportSuccess }: { onImportSuccess?: () => void }) {
   const [isOpen, setIsOpen] = useState(false);
-  const [step, setStep] = useState<ImportStep>('upload');
+  const [step, setStep] = useState<RosterImportStep>('upload');
   const [file, setFile] = useState<File | null>(null);
   const [parsedData, setParsedData] = useState<ParsedParticipantCsvRow[]>([]);
   const [validationResult, setValidationResult] = useState<ParticipantImportValidationResult | null>(null);
@@ -67,8 +184,10 @@ export function ImportCsvDialog({ onImportSuccess }: { onImportSuccess?: () => v
   const [importProgress, setImportProgress] = useState(0);
   const [uploadProgress, setUploadProgress] = useState(0);
   const { toast } = useToast();
+  const fileRequest = useRef(0);
 
   const resetState = () => {
+    fileRequest.current += 1;
     setStep('upload');
     setFile(null);
     setParsedData([]);
@@ -79,62 +198,43 @@ export function ImportCsvDialog({ onImportSuccess }: { onImportSuccess?: () => v
     setUploadProgress(0);
   };
 
-  useEffect(() => {
-    if (file) {
-      startTransition(() => {
-        parseAndValidateFile(file);
-      });
-    }
-  }, [file]);
-
   const handleFileSelect = (selectedFile: File | null) => {
     if (isProcessing || !selectedFile) return;
-    if (selectedFile.type !== 'text/csv') {
+    if (!/\.csv$/i.test(selectedFile.name)) {
       toast({ title: 'Invalid File Type', description: 'Please upload a .csv file.', variant: 'destructive' });
       return;
     }
+
+    const request = ++fileRequest.current;
     setFile(selectedFile);
-  };
-
-  const parseAndValidateFile = (fileToParse: File) => {
-    const reader = new FileReader();
-
-    reader.onprogress = (event) => {
-      if (event.lengthComputable) {
-        const progress = (event.loaded / event.total) * 100;
-        setUploadProgress(progress);
-      }
-    };
-
-    reader.onload = async (e) => {
-      setUploadProgress(100);
-      const buffer = e.target?.result as ArrayBuffer;
-      if (!buffer) {
-        toast({ title: 'Error reading file', description: 'Could not read file content.', variant: 'destructive' });
-        resetState();
-        return;
-      }
-
-      const decoder = new TextDecoder('utf-8');
-      const text = decoder.decode(buffer);
-
+    setUploadProgress(0);
+    startTransition(async () => {
       try {
-        const parsedRows = await readRosterCsv(text, ['name', 'school', 'committee']);
-        setParsedData(parsedRows);
-        const validationData = parsedRows.map(row => ({ name: row.name || '', school: row.school || '', committee: row.committee || '' }));
+        const text = await selectedFile.text();
+        if (fileRequest.current !== request) return;
+        setUploadProgress(100);
+        const rawRows = await readRosterCsv(text, ['name', 'school', 'committee']);
+        const parsedRows: ParsedParticipantCsvRow[] = rawRows.map((row) => ({ ...row, _rowKey: uuidv4() }));
+        const validationData = parsedRows.map((row) => ({
+          name: row.name || '',
+          school: row.school || '',
+          committee: row.committee || '',
+        }));
         const validation = await validateParticipantImportData(validationData);
+        if (fileRequest.current !== request) return;
+        setParsedData(parsedRows);
         setValidationResult(validation);
         setStep('preview');
-      } catch (error: any) {
-        toast({ title: 'Validation Failed', description: error.message, variant: 'destructive' });
+      } catch (error) {
+        if (fileRequest.current !== request) return;
+        toast({
+          title: 'Validation Failed',
+          description: error instanceof Error ? error.message : 'Could not read the CSV.',
+          variant: 'destructive',
+        });
         resetState();
       }
-    };
-    reader.onerror = () => {
-      toast({ title: 'File Read Error', description: 'Could not read the file.', variant: 'destructive' });
-      resetState();
-    };
-    reader.readAsArrayBuffer(fileToParse);
+    });
   };
 
   const handleImport = () => {
@@ -142,18 +242,7 @@ export function ImportCsvDialog({ onImportSuccess }: { onImportSuccess?: () => v
       setStep('importing');
       setImportProgress(0);
       try {
-        const rows = parsedData.flatMap(row => {
-          const name = row.name?.trim();
-          const school = row.school?.trim();
-          const committee = row.committee?.trim();
-          if (!name || !school || !committee) return [];
-          return [{
-            id: row.id?.trim() || uuidv4(), name, school, committee,
-            country: row.country?.trim() || '', classGrade: (row.classgrade || row.class || row.grade || '').trim(),
-            email: row.email?.trim() || '', phone: row.phone?.trim() || '', notes: row.notes?.trim() || '',
-            additionalDetails: row.additionaldetails?.trim() || '',
-          }];
-        });
+        const rows = buildParticipantImportPayload(parsedData);
         const imported = rows.length ? await importParticipants(rows, addNews) : 0;
         setImportProgress(100);
         setSummary({
@@ -167,186 +256,84 @@ export function ImportCsvDialog({ onImportSuccess }: { onImportSuccess?: () => v
         setStep('complete');
         onImportSuccess?.();
       } catch (error) {
-        toast({ title: 'Import failed', description: error instanceof Error ? error.message : 'Could not import this CSV.', variant: 'destructive' });
+        toast({
+          title: 'Import failed',
+          description: error instanceof Error ? error.message : 'Could not import this CSV.',
+          variant: 'destructive',
+        });
         setStep('preview');
       }
     });
   };
 
-  const renderUploadStep = () => (
-    <div className="space-y-6">
-      <Label htmlFor="csv-upload-participant"
-        className={`relative flex flex-col items-center justify-center w-full h-64 border-2 border-dashed rounded-lg cursor-pointer bg-card hover:bg-accent/50 transition-colors ${isDragOver ? 'border-primary' : 'border-border'}`}
-        onDragOver={e => { e.preventDefault(); setIsDragOver(true); }}
-        onDragLeave={() => setIsDragOver(false)}
-        onDrop={e => { e.preventDefault(); setIsDragOver(false); handleFileSelect(e.dataTransfer.files[0]); }}
-      >
-        <div className="flex flex-col items-center justify-center pt-5 pb-6 text-center">
-          <UploadCloud className="w-10 h-10 mb-4 text-muted-foreground" />
-          <p className="mb-2 text-sm font-semibold text-primary">Click to upload or drag and drop</p>
-          <p className="text-xs text-muted-foreground">CSV (up to 5MB)</p>
-        </div>
-        <Input id="csv-upload-participant" type="file" accept=".csv" className="sr-only" onChange={e => handleFileSelect(e.target.files ? e.target.files[0] : null)} disabled={isProcessing} />
-        {file && isProcessing && (
-          <div className="absolute bottom-4 left-4 right-4 px-2">
-            <Progress value={uploadProgress} className="w-full h-2" />
-            <p className="text-xs text-muted-foreground mt-1 text-center">Uploading... {Math.round(uploadProgress)}%</p>
-          </div>
-        )}
-      </Label>
-      
-      <div className="p-4 border rounded-lg bg-secondary/30">
-        <div className="flex items-start">
-          <Info className="h-5 w-5 mr-3 mt-1 text-muted-foreground flex-shrink-0" />
-          <div>
-            <h4 className="font-semibold text-base">CSV Format Guide</h4>
-            <p className="text-sm text-muted-foreground mt-1">
-              Ensure your CSV file has the headers: <code className="text-xs font-mono p-1 rounded-sm bg-background">name</code>, <code className="text-xs font-mono p-1 rounded-sm bg-background">school</code>, and <code className="text-xs font-mono p-1 rounded-sm bg-background">committee</code>.
-            </p>
-            <p className="text-sm text-muted-foreground mt-2">
-              Optional headers include: <code className="text-xs font-mono p-1 rounded-sm bg-background">country</code>, <code className="text-xs font-mono p-1 rounded-sm bg-background">classgrade</code>, <code className="text-xs font-mono p-1 rounded-sm bg-background">email</code>, etc.
-            </p>
-            <Button asChild variant="link" className="p-0 h-auto mt-3 text-sm">
-              <a href="/participants_template.csv" download>
-                <Download className="mr-2 h-4 w-4" />
-                Download CSV Template
-              </a>
-            </Button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-
-  const renderPreviewStep = () => (
-    <div>
-      <div className="flex items-center gap-4 p-4 bg-secondary/50 rounded-lg mb-4">
-        <FileText className="w-10 h-10 text-primary" />
-        <div>
-          <h4 className="font-semibold">{file?.name}</h4>
-          <p className="text-sm text-muted-foreground">{parsedData.length} records found. Ready for import.</p>
-        </div>
-      </div>
-
-      {validationResult && (validationResult.detectedNewSchools.length > 0 || validationResult.detectedNewCommittees.length > 0) && (
-        <Alert className="mb-4">
-          <AlertTriangle className="h-4 w-4" />
-          <AlertTitle>New System Items Detected!</AlertTitle>
-          <AlertDescription>
-            <p>Your CSV contains schools or committees that are not in the system yet.</p>
-            {validationResult.detectedNewSchools.length > 0 && <p className="mt-2"><strong>New Schools:</strong> {validationResult.detectedNewSchools.join(', ')}</p>}
-            {validationResult.detectedNewCommittees.length > 0 && <p className="mt-1"><strong>New Committees:</strong> {validationResult.detectedNewCommittees.join(', ')}</p>}
-            <div className="flex items-center space-x-2 mt-4">
-              <Checkbox id="add-new-items" checked={addNews} onCheckedChange={c => setAddNews(Boolean(c.valueOf()))} />
-              <Label htmlFor="add-new-items" className="text-sm font-medium leading-none">Create these new items during import</Label>
-            </div>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      <h5 className="font-semibold mb-2">Data Preview (First 5 Rows)</h5>
-      <div className="border rounded-md">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>School</TableHead>
-              <TableHead>Committee</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {parsedData.slice(0, 5).map((row, i) => (
-              <TableRow key={i}>
-                <TableCell>{row.name}</TableCell>
-                <TableCell>{row.school}</TableCell>
-                <TableCell>{row.committee}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-    </div>
-  );
-
-  const renderImportingStep = () => (
-    <div className="flex flex-col items-center justify-center p-12">
-      <Loader2 className="w-12 h-12 text-primary animate-spin mb-4" />
-      <h3 className="text-lg font-semibold">Importing Participants...</h3>
-      <p className="text-sm text-muted-foreground mt-1">Please wait while we add the records.</p>
-      <Progress value={importProgress} className="w-full mt-4" />
-      <p className="text-xs text-muted-foreground mt-2">{Math.round(importProgress)}%</p>
-    </div>
-  );
-
-  const renderCompleteStep = () => (
-    <div className="flex flex-col items-center justify-center p-8 text-center">
-      <CheckCircle className="w-16 h-16 text-green-500 mb-4" />
-      <h3 className="text-xl font-semibold">Import Complete</h3>
-      {summary && (
-        <div className="text-sm text-muted-foreground mt-4 space-y-2">
-          <p className="text-base">Successfully imported <strong className="text-foreground">{summary.importedCount}</strong> of <strong className="text-foreground">{parsedData.length}</strong> participants.</p>
-          <Separator className="my-2" />
-          <div className="flex justify-center gap-4 text-xs">
-            {summary.addedSchools.length > 0 && <p><School className="inline mr-1 h-4 w-4"/>{summary.addedSchools.length} new schools added.</p>}
-            {summary.addedCommittees.length > 0 && <p><Users className="inline mr-1 h-4 w-4"/>{summary.addedCommittees.length} new committees added.</p>}
-          </div>
-          {(summary.skippedMissingFields > 0 || summary.skippedExistingId > 0) && (
-             <p className="text-amber-600">Skipped <strong className="text-amber-700">{summary.skippedMissingFields + summary.skippedExistingId}</strong> records (missing fields or existing ID).</p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-
-  const renderContent = () => {
-    switch (step) {
-      case 'upload': return renderUploadStep();
-      case 'preview': return renderPreviewStep();
-      case 'importing': return renderImportingStep();
-      case 'complete': return renderCompleteStep();
-      default: return renderUploadStep();
-    }
-  };
-
-  const renderFooter = () => {
-    switch (step) {
-      case 'upload':
-        return <Button type="button" variant="outline" onClick={() => setIsOpen(false)}>Cancel</Button>;
-      case 'preview':
-        return (
-          <>
-            <Button type="button" variant="outline" onClick={resetState} disabled={isProcessing}>Back</Button>
-            <Button onClick={handleImport} disabled={isProcessing}>
-              {isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <><CheckCircle className="mr-2 h-4 w-4"/>Confirm & Import</>}
-            </Button>
-          </>
-        );
-      case 'complete':
-        return <Button type="button" onClick={() => setIsOpen(false)}>Done</Button>;
-      default:
-        return null;
-    }
-  };
-
   return (
-    <Dialog open={isOpen} onOpenChange={open => { if (!open) { resetState(); } setIsOpen(open); }}>
-      <DialogTrigger asChild>
-        <Button variant="outline"><UploadCloud className="mr-2 h-4 w-4" />Import CSV</Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            {step === 'upload' && 'Import Participants'}
-            {step === 'preview' && 'Preview & Confirm Import'}
-            {step === 'importing' && 'Import in Progress'}
-            {step === 'complete' && 'Import Successful'}
-          </DialogTitle>
-        </DialogHeader>
-        {renderContent()}
-        <DialogFooter className="mt-4">
-          {renderFooter()}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <RosterImportDialogShell
+      isOpen={isOpen}
+      onOpenChange={(open) => {
+        if (!open) resetState();
+        setIsOpen(open);
+      }}
+      step={step}
+      triggerLabel="Import CSV"
+      uploadTitle="Import Participants"
+      isProcessing={isProcessing}
+      onClose={() => setIsOpen(false)}
+      onBack={resetState}
+      onConfirmImport={handleImport}
+    >
+      {step === 'upload' && (
+        <div className="space-y-6">
+          <RosterImportDropzone
+            inputId="csv-upload-participant"
+            isDragOver={isDragOver}
+            onDragOverChange={setIsDragOver}
+            onFileSelect={handleFileSelect}
+            isProcessing={isProcessing}
+            hasFile={Boolean(file)}
+            uploadProgress={uploadProgress}
+          />
+          <ParticipantCsvFormatGuide />
+        </div>
+      )}
+
+      {step === 'preview' && (
+        <ParticipantImportPreview
+          fileName={file?.name}
+          parsedData={parsedData}
+          validationResult={validationResult}
+          addNews={addNews}
+          onAddNewsChange={setAddNews}
+        />
+      )}
+
+      {step === 'importing' && (
+        <RosterImportingView title="Importing Participants..." importProgress={importProgress} />
+      )}
+
+      {step === 'complete' && summary && (
+        <RosterImportCompleteView
+          importedCount={summary.importedCount}
+          totalCount={parsedData.length}
+          entityPluralLabel="participants"
+          skippedCount={summary.skippedMissingFields + summary.skippedExistingId}
+          addedItemsSummary={
+            <>
+              {summary.addedSchools.length > 0 && (
+                <p>
+                  <School className="inline mr-1 h-4 w-4" />
+                  {summary.addedSchools.length} new schools added.
+                </p>
+              )}
+              {summary.addedCommittees.length > 0 && (
+                <p>
+                  <Users className="inline mr-1 h-4 w-4" />
+                  {summary.addedCommittees.length} new committees added.
+                </p>
+              )}
+            </>
+          }
+        />
+      )}
+    </RosterImportDialogShell>
   );
 }

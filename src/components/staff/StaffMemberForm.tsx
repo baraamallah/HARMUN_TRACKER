@@ -1,21 +1,12 @@
-
 'use client';
 
+import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm } from 'react-hook-form';
+import { useForm, type Control } from 'react-hook-form';
 import * as z from 'zod';
 import { staffMemberFormSchema } from '@/lib/form-schemas';
 import type { StaffMember } from '@/types';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogClose,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
 import {
   Form,
   FormControl,
@@ -33,18 +24,330 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useToast } from '@/hooks/use-toast';
-import { useEffect, useState } from 'react';
 import { saveStaff } from '@/lib/actions';
 import { getGoogleDriveImageSrc } from '@/lib/utils';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Link as LinkIcon } from 'lucide-react';
+import {
+  RosterAvatarUrlField,
+  RosterFormDialogFooter,
+  RosterFormDialogHeader,
+} from '@/components/roster/RosterFormChrome';
 
+type StaffMemberFormInput = z.input<typeof staffMemberFormSchema>;
 type StaffMemberFormData = z.infer<typeof staffMemberFormSchema>;
 
-const UNASSIGNED_TEAM_VALUE = "_UNASSIGNED_";
-const NO_TEAMS_PLACEHOLDER_VALUE = "_NO_TEAMS_PLACEHOLDER_";
+const UNASSIGNED_TEAM_VALUE = '_UNASSIGNED_';
+const NO_TEAMS_PLACEHOLDER_VALUE = '_NO_TEAMS_PLACEHOLDER_';
+
+function getStaffFormDefaults(staffMemberToEdit?: StaffMember | null): StaffMemberFormInput {
+  if (!staffMemberToEdit) {
+    return {
+      name: '',
+      role: '',
+      department: '',
+      team: '',
+      email: '',
+      phone: '',
+      contactInfo: '',
+      imageUrl: '',
+      notes: '',
+    };
+  }
+
+  return {
+    name: staffMemberToEdit.name,
+    role: staffMemberToEdit.role,
+    department: staffMemberToEdit.department || '',
+    team: staffMemberToEdit.team || '',
+    email: staffMemberToEdit.email || '',
+    phone: staffMemberToEdit.phone || '',
+    contactInfo: staffMemberToEdit.contactInfo || '',
+    imageUrl: staffMemberToEdit.imageUrl || '',
+    notes: staffMemberToEdit.notes || '',
+  };
+}
+
+function getStaffSubmitLabel(isPending: boolean, isEditing: boolean): string {
+  if (isPending) return isEditing ? 'Saving...' : 'Adding...';
+  return isEditing ? 'Save Changes' : 'Add Staff Member';
+}
+
+function buildStaffSavePayload(data: StaffMemberFormData) {
+  return {
+    name: data.name.trim(),
+    role: data.role.trim(),
+    department: data.department?.trim() || '',
+    team: data.team === UNASSIGNED_TEAM_VALUE ? '' : data.team?.trim() || '',
+    email: data.email?.trim() || '',
+    phone: data.phone?.trim() || '',
+    contactInfo: data.contactInfo?.trim() || '',
+    notes: data.notes?.trim() || '',
+    imageUrl: data.imageUrl?.trim() || '',
+  };
+}
+
+interface StaffContactFieldsProps {
+  control: Control<StaffMemberFormInput, unknown, StaffMemberFormData>;
+  isPending: boolean;
+}
+
+function StaffContactFields({ control, isPending }: StaffContactFieldsProps) {
+  return (
+    <>
+      <FormField
+        control={control}
+        name="email"
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel htmlFor="staff-form-email">Email (Optional)</FormLabel>
+            <FormControl>
+              <Input
+                id="staff-form-email"
+                type="email"
+                placeholder="staff@example.com"
+                {...field}
+                value={field.value ?? ''}
+                disabled={isPending}
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={control}
+        name="phone"
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel htmlFor="staff-form-phone">Phone (Optional)</FormLabel>
+            <FormControl>
+              <Input
+                id="staff-form-phone"
+                type="tel"
+                placeholder="+1 555-000-0000"
+                {...field}
+                value={field.value ?? ''}
+                disabled={isPending}
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={control}
+        name="contactInfo"
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel htmlFor="staff-form-contactInfo">Other Contact Info (Optional)</FormLabel>
+            <FormControl>
+              <Input
+                id="staff-form-contactInfo"
+                placeholder="e.g., Radio channel, specific instructions"
+                {...field}
+                value={field.value ?? ''}
+                disabled={isPending}
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+    </>
+  );
+}
+
+interface StaffMemberFormBodyProps {
+  staffMemberToEdit?: StaffMember | null;
+  staffTeams: string[];
+  onClose: () => void;
+  onFormSubmitSuccess?: () => void;
+}
+
+function StaffMemberFormBody({
+  staffMemberToEdit,
+  staffTeams,
+  onClose,
+  onFormSubmitSuccess,
+}: StaffMemberFormBodyProps) {
+  const { toast } = useToast();
+  const [isPending, setIsPending] = useState(false);
+  const isEditing = Boolean(staffMemberToEdit);
+
+  const form = useForm<StaffMemberFormInput, unknown, StaffMemberFormData>({
+    resolver: zodResolver(staffMemberFormSchema),
+    defaultValues: getStaffFormDefaults(staffMemberToEdit),
+  });
+
+  const imageUrl = form.watch('imageUrl')?.trim();
+  const imagePreview =
+    imageUrl && /^https?:\/\//i.test(imageUrl) ? getGoogleDriveImageSrc(imageUrl) : null;
+  const fallbackAvatarText = (form.watch('name') || 'S').substring(0, 2).toUpperCase();
+
+  const onSubmit = async (data: StaffMemberFormData) => {
+    if (isPending) return;
+    setIsPending(true);
+    try {
+      await saveStaff(buildStaffSavePayload(data), staffMemberToEdit?.id);
+      toast({
+        title: isEditing ? 'Staff member updated' : 'Staff member added',
+        description: data.name,
+      });
+      onClose();
+      onFormSubmitSuccess?.();
+    } catch (error: unknown) {
+      console.error('Error in StaffMemberForm onSubmit:', error);
+      toast({
+        title: 'Error',
+        description:
+          error instanceof Error
+            ? error.message
+            : `Failed to ${isEditing ? 'update' : 'add'} staff member.`,
+        variant: 'destructive',
+      });
+    } finally {
+      setIsPending(false);
+    }
+  };
+
+  return (
+    <Form {...form}>
+      <form
+        onSubmit={form.handleSubmit(onSubmit)}
+        className="grid gap-4 py-4 max-h-[70vh] overflow-y-auto pr-2"
+      >
+        <FormField
+          control={form.control}
+          name="name"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel htmlFor="staff-form-name">
+                Full Name <span className="text-destructive">*</span>
+              </FormLabel>
+              <FormControl>
+                <Input
+                  id="staff-form-name"
+                  placeholder="e.g., John Smith"
+                  {...field}
+                  disabled={isPending}
+                  aria-required="true"
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="role"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel htmlFor="staff-form-role">
+                Role <span className="text-destructive">*</span>
+              </FormLabel>
+              <FormControl>
+                <Input
+                  id="staff-form-role"
+                  placeholder="e.g., Security Chief, Logistics Lead"
+                  {...field}
+                  disabled={isPending}
+                  aria-required="true"
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="department"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel htmlFor="staff-form-department">Department (Optional)</FormLabel>
+              <FormControl>
+                <Input
+                  id="staff-form-department"
+                  placeholder="e.g., Operations, Media"
+                  {...field}
+                  value={field.value ?? ''}
+                  disabled={isPending}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="team"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel htmlFor="staff-form-team">Team (Optional)</FormLabel>
+              <Select onValueChange={field.onChange} value={field.value} disabled={isPending}>
+                <FormControl>
+                  <SelectTrigger id="staff-form-team">
+                    <SelectValue placeholder="Select a team" />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  <SelectItem value={UNASSIGNED_TEAM_VALUE}>Unassigned / No Team</SelectItem>
+                  {staffTeams.map((teamName) => (
+                    <SelectItem key={teamName} value={teamName}>
+                      {teamName}
+                    </SelectItem>
+                  ))}
+                  {staffTeams.length === 0 && (
+                    <SelectItem value={NO_TEAMS_PLACEHOLDER_VALUE} disabled>
+                      No teams available. Add via Superior Admin.
+                    </SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <StaffContactFields control={form.control} isPending={isPending} />
+
+        <RosterAvatarUrlField
+          inputId="staff-form-imageUrl"
+          imagePreview={imagePreview}
+          fallbackText={fallbackAvatarText}
+          disabled={isPending}
+        />
+
+        <FormField
+          control={form.control}
+          name="notes"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel htmlFor="staff-form-notes">Notes (Optional)</FormLabel>
+              <FormControl>
+                <Textarea
+                  id="staff-form-notes"
+                  placeholder="Any relevant notes about the staff member..."
+                  {...field}
+                  value={field.value ?? ''}
+                  disabled={isPending}
+                  rows={3}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <RosterFormDialogFooter
+          isPending={isPending}
+          isSubmitDisabled={isPending || (!form.formState.isDirty && isEditing)}
+          submitLabel={getStaffSubmitLabel(isPending, isEditing)}
+          onCancel={onClose}
+        />
+      </form>
+    </Form>
+  );
+}
 
 interface StaffMemberFormProps {
   isOpen: boolean;
@@ -61,277 +364,28 @@ export function StaffMemberForm({
   onFormSubmitSuccess,
   staffTeams = [],
 }: StaffMemberFormProps) {
-  const { toast } = useToast();
-  const [isPending, setIsPending] = useState(false);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
-
-  const form = useForm<z.input<typeof staffMemberFormSchema>, unknown, StaffMemberFormData>({
-    resolver: zodResolver(staffMemberFormSchema),
-    defaultValues: {
-      name: '', role: '', department: '', team: '', email: '',
-      phone: '', contactInfo: '', imageUrl: '', notes: '',
-    },
-  });
-
-  useEffect(() => {
-    if (isOpen) {
-      if (staffMemberToEdit) {
-        form.reset({
-          name: staffMemberToEdit.name,
-          role: staffMemberToEdit.role,
-          department: staffMemberToEdit.department || '',
-          team: staffMemberToEdit.team || '',
-          email: staffMemberToEdit.email || '',
-          phone: staffMemberToEdit.phone || '',
-          contactInfo: staffMemberToEdit.contactInfo || '',
-          imageUrl: staffMemberToEdit.imageUrl || '',
-          notes: staffMemberToEdit.notes || '',
-        });
-        setImagePreview(staffMemberToEdit.imageUrl ? getGoogleDriveImageSrc(staffMemberToEdit.imageUrl) : null);
-      } else {
-        form.reset({
-          name: '', role: '', department: '', team: '', email: '',
-          phone: '', contactInfo: '', imageUrl: '', notes: '',
-        });
-        setImagePreview(null);
-      }
-    }
-  }, [staffMemberToEdit, form, isOpen]);
-
-  const currentImageUrl = form.watch('imageUrl');
-  useEffect(() => {
-     if (currentImageUrl && currentImageUrl !== imagePreview) {
-      if (currentImageUrl.startsWith('http://') || currentImageUrl.startsWith('https://')) {
-         setImagePreview(getGoogleDriveImageSrc(currentImageUrl));
-      } else if (currentImageUrl === '') {
-        setImagePreview(null);
-      }
-    }
-  }, [currentImageUrl, imagePreview]);
-
-  const onSubmit = async (data: StaffMemberFormData) => {
-    if (isPending) return;
-    setIsPending(true);
-    try {
-        await saveStaff({
-          name: data.name.trim(), role: data.role.trim(),
-          department: data.department?.trim() || '',
-          team: data.team === UNASSIGNED_TEAM_VALUE ? '' : data.team?.trim() || '',
-          email: data.email?.trim() || '', phone: data.phone?.trim() || '',
-          contactInfo: data.contactInfo?.trim() || '', notes: data.notes?.trim() || '',
-          imageUrl: data.imageUrl?.trim() || '',
-        }, staffMemberToEdit?.id);
-        toast({ title: staffMemberToEdit ? 'Staff member updated' : 'Staff member added', description: data.name });
-        onOpenChange(false);
-        onFormSubmitSuccess?.();
-      } catch (error: any) {
-        console.error("Error in StaffMemberForm onSubmit:", error);
-        toast({
-          title: 'Error',
-          description: error.message || `Failed to ${staffMemberToEdit ? 'update' : 'add'} staff member.`,
-          variant: 'destructive',
-        });
-      } finally {
-        setIsPending(false);
-      }
-  };
-
-  const handleDialogClose = () => {
-    form.reset({ name: '', role: '', department: '', team: '', email: '', phone: '', contactInfo: '', imageUrl: '', notes: '' });
-    setImagePreview(null);
-    onOpenChange(false);
-  }
-  
-  const nameForFallback = form.watch('name') || 'S';
-  const fallbackAvatarText = nameForFallback.substring(0, 2).toUpperCase();
+  const isEditing = Boolean(staffMemberToEdit);
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => {
-      if (!open) {
-        handleDialogClose();
-      } else {
-        onOpenChange(open);
-      }
-    }}>
+    <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{staffMemberToEdit ? 'Edit Staff Member' : 'Add New Staff Member'}</DialogTitle>
-          <DialogDescription>
-            {staffMemberToEdit ? 'Update the details of the staff member.' : 'Enter the details for the new staff member.'}
-          </DialogDescription>
-          <p className="text-sm text-muted-foreground">
-            Share the <a className="text-primary underline underline-offset-4" href="/privacy" target="_blank" rel="noopener noreferrer">privacy notice (opens in a new tab)</a> with the person whose details you enter. Keep medical information out of notes.
-          </p>
-        </DialogHeader>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="grid gap-4 py-4 max-h-[70vh] overflow-y-auto pr-2">
-            <FormField
-              control={form.control}
-              name="name"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel htmlFor="staff-form-name">Full Name <span className="text-destructive">*</span></FormLabel>
-                  <FormControl>
-                    <Input id="staff-form-name" placeholder="e.g., John Smith" {...field} disabled={isPending} aria-required="true" />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="role"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel htmlFor="staff-form-role">Role <span className="text-destructive">*</span></FormLabel>
-                  <FormControl>
-                    <Input id="staff-form-role" placeholder="e.g., Security Chief, Logistics Lead" {...field} disabled={isPending} aria-required="true" />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="department"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel htmlFor="staff-form-department">Department (Optional)</FormLabel>
-                  <FormControl>
-                    <Input id="staff-form-department" placeholder="e.g., Operations, Media" {...field} value={field.value ?? ''} disabled={isPending} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="team"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel htmlFor="staff-form-team">Team (Optional)</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value} disabled={isPending} >
-                    <FormControl>
-                      <SelectTrigger id="staff-form-team">
-                        <SelectValue placeholder="Select a team" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value={UNASSIGNED_TEAM_VALUE}>Unassigned / No Team</SelectItem>
-                      {staffTeams.map((teamName) => (
-                        <SelectItem key={teamName} value={teamName}> {teamName} </SelectItem>
-                      ))}
-                      {staffTeams.length === 0 && (
-                        <SelectItem value={NO_TEAMS_PLACEHOLDER_VALUE} disabled> No teams available. Add via Superior Admin. </SelectItem>
-                      )}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-             <FormField
-              control={form.control}
-              name="email"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel htmlFor="staff-form-email">Email (Optional)</FormLabel>
-                  <FormControl>
-                    <Input id="staff-form-email" type="email" placeholder="staff@example.com" {...field} value={field.value ?? ''} disabled={isPending} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="phone"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel htmlFor="staff-form-phone">Phone (Optional)</FormLabel>
-                  <FormControl>
-                    <Input id="staff-form-phone" type="tel" placeholder="+1 555-000-0000" {...field} value={field.value ?? ''} disabled={isPending} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="contactInfo"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel htmlFor="staff-form-contactInfo">Other Contact Info (Optional)</FormLabel>
-                  <FormControl>
-                    <Input id="staff-form-contactInfo" placeholder="e.g., Radio channel, specific instructions" {...field} value={field.value ?? ''} disabled={isPending} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <div className="space-y-2 rounded-md border p-4">
-              <FormLabel>Avatar</FormLabel>
-              <div className="flex items-center gap-4">
-                <Avatar className="h-20 w-20 border">
-                  <AvatarImage src={imagePreview || undefined} alt="Avatar Preview" data-ai-hint="profile preview"/>
-                  <AvatarFallback className="text-2xl">{fallbackAvatarText}</AvatarFallback>
-                </Avatar>
-                <div className="flex-grow space-y-3">
-                  <FormField
-                    control={form.control}
-                    name="imageUrl"
-                    render={({ field }) => (
-                      <FormItem className="space-y-1">
-                        <FormLabel htmlFor="staff-form-imageUrl" className="text-xs text-muted-foreground flex items-center">
-                           <LinkIcon className="mr-1.5 h-3.5 w-3.5"/> Image URL (Optional)
-                        </FormLabel>
-                        <FormControl>
-                          <Input 
-                            id="staff-form-imageUrl" 
-                            placeholder="https://example.com/image.png" 
-                            {...field} 
-                            value={field.value ?? ''} 
-                            disabled={isPending} 
-                            onChange={(e) => {
-                                field.onChange(e);
-                                setImagePreview(e.target.value ? getGoogleDriveImageSrc(e.target.value) : null);
-                            }}
-                            data-ai-hint="image url"
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-              </div>
-            </div>
-            
-            <FormField
-              control={form.control}
-              name="notes"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel htmlFor="staff-form-notes">Notes (Optional)</FormLabel>
-                  <FormControl>
-                    <Textarea id="staff-form-notes" placeholder="Any relevant notes about the staff member..." {...field} value={field.value ?? ''} disabled={isPending} rows={3} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <DialogFooter className="pt-4">
-              <DialogClose asChild>
-                <Button type="button" variant="outline" disabled={isPending} onClick={handleDialogClose}> Cancel </Button>
-              </DialogClose>
-              <Button type="submit" disabled={isPending || (!form.formState.isDirty && !!staffMemberToEdit)}>
-                {isPending ? (staffMemberToEdit ? 'Saving...' : 'Adding...') : (staffMemberToEdit ? 'Save Changes' : 'Add Staff Member')}
-              </Button>
-            </DialogFooter>
-          </form>
-        </Form>
+        <RosterFormDialogHeader
+          title={isEditing ? 'Edit Staff Member' : 'Add New Staff Member'}
+          description={
+            isEditing
+              ? 'Update the details of the staff member.'
+              : 'Enter the details for the new staff member.'
+          }
+        />
+        {isOpen && (
+          <StaffMemberFormBody
+            key={staffMemberToEdit?.id ?? 'new-staff'}
+            staffMemberToEdit={staffMemberToEdit}
+            staffTeams={staffTeams}
+            onClose={() => onOpenChange(false)}
+            onFormSubmitSuccess={onFormSubmitSuccess}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

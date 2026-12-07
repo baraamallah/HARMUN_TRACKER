@@ -1,4 +1,3 @@
-
 'use client';
 
 import * as React from 'react';
@@ -8,18 +7,22 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   Table,
   TableBody,
-  TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
 import { Checkbox } from '@/components/ui/checkbox';
 import { AttendanceStatusBadge } from './AttendanceStatusBadge';
 import { ParticipantActions } from './ParticipantActions';
-import { Button } from '@/components/ui/button';
-import { ArrowUpDown, Users } from 'lucide-react';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { Users } from 'lucide-react';
+import {
+  RosterCell,
+  RosterEmptyState,
+  RosterHeadCell,
+  RosterTableSkeleton,
+  SortableColumnHeader,
+  type RosterSkeletonColumn,
+} from '@/components/roster/RosterTablePrimitives';
+import { fallbackText, sortRosterItems } from '@/components/roster/roster-helpers';
 
 interface ParticipantTableProps {
   participants: Participant[];
@@ -36,15 +39,28 @@ interface ParticipantTableProps {
 type SortKey = keyof Pick<Participant, 'name' | 'school' | 'committee' | 'country' | 'status'>;
 type SortOrder = 'asc' | 'desc';
 
-// Memoized individual row to prevent unnecessary re-renders of all rows
-// when only one row's selection status changes.
+interface ParticipantSkeletonColumn extends RosterSkeletonColumn {
+  key: keyof VisibleColumns;
+}
+
+const PARTICIPANT_SKELETON_COLUMNS: readonly ParticipantSkeletonColumn[] = [
+  { key: 'selection', headClassName: 'w-[50px] pl-4', cellClassName: 'pl-4', headSkeletonClass: 'h-5 w-5', cellSkeletonClass: 'h-5 w-5' },
+  { key: 'avatar', headClassName: 'w-[70px]', headSkeletonClass: 'h-5 w-12', cellSkeletonClass: 'h-10 w-10 rounded-full' },
+  { key: 'name', headSkeletonClass: 'h-5 w-32', cellSkeletonClass: 'h-5 w-40' },
+  { key: 'school', headClassName: 'hidden md:table-cell', cellClassName: 'hidden md:table-cell', headSkeletonClass: 'h-5 w-28', cellSkeletonClass: 'h-5 w-32' },
+  { key: 'committee', headClassName: 'hidden lg:table-cell', cellClassName: 'hidden lg:table-cell', headSkeletonClass: 'h-5 w-24', cellSkeletonClass: 'h-5 w-28' },
+  { key: 'country', headClassName: 'hidden md:table-cell', cellClassName: 'hidden md:table-cell', headSkeletonClass: 'h-5 w-24', cellSkeletonClass: 'h-5 w-24' },
+  { key: 'status', headSkeletonClass: 'h-5 w-24', cellSkeletonClass: 'h-6 w-28 rounded-full' },
+  { key: 'actions', headClassName: 'text-right w-[80px]', cellClassName: 'text-right', headSkeletonClass: 'h-5 w-10 ml-auto', cellSkeletonClass: 'h-8 w-8 ml-auto rounded-md' },
+];
+
 const ParticipantRow = React.memo(({
   participant,
   visibleColumns,
   isSelected,
   onSelectParticipant,
   onEditParticipant,
-  restroomThreshold
+  restroomThreshold,
 }: {
   participant: Participant;
   visibleColumns: VisibleColumns;
@@ -58,54 +74,51 @@ const ParticipantRow = React.memo(({
       className="hover:bg-muted/30 transition-colors"
       data-state={isSelected ? 'selected' : undefined}
     >
-      {visibleColumns.selection && (
-        <TableCell className="pl-4">
-          <Checkbox
-            checked={isSelected}
-            onCheckedChange={(checked) => onSelectParticipant(participant.id, Boolean(checked))}
-            aria-label={`Select participant ${participant.name}`}
-          />
-        </TableCell>
-      )}
-      {visibleColumns.avatar && (
-        <TableCell className="pl-2 pr-2 md:pl-6">
-           <Link
-             href={`/participants/${participant.id}`}
-             aria-label={`View profile of ${participant.name}`}>
-            <Avatar className="h-10 w-10 border hover:ring-2 hover:ring-primary transition-all">
-              <AvatarImage src={participant.imageUrl} alt={participant.name} data-ai-hint="person avatar" />
-              <AvatarFallback>{participant.name.substring(0, 2).toUpperCase()}</AvatarFallback>
-            </Avatar>
-          </Link>
-        </TableCell>
-      )}
-      {visibleColumns.name && (
-        <TableCell className="font-medium text-foreground">
-          <Link
-            href={`/participants/${participant.id}`}
-            className="hover:underline text-primary">
-            {participant.name}
-          </Link>
-<span className="mt-1 block text-xs font-normal text-muted-foreground md:hidden">{participant.school} / {participant.committee}</span>
-        </TableCell>
-      )}
-      {visibleColumns.school && <TableCell className="hidden md:table-cell text-muted-foreground">{participant.school}</TableCell>}
-      {visibleColumns.committee && <TableCell className="hidden lg:table-cell text-muted-foreground">{participant.committee}</TableCell>}
-      {visibleColumns.country && <TableCell className="hidden md:table-cell text-muted-foreground">{participant.country || 'N/A'}</TableCell>}
-      {visibleColumns.status && (
-        <TableCell>
-          <AttendanceStatusBadge 
-            status={participant.status} 
-            restroomBreakStartTime={participant.restroomBreakStartTime} 
-            restroomThreshold={restroomThreshold}
-          />
-        </TableCell>
-      )}
-      {visibleColumns.actions && (
-        <TableCell className="text-right pr-4 md:pr-6">
-          <ParticipantActions participant={participant} onEdit={onEditParticipant} />
-        </TableCell>
-      )}
+      <RosterCell visible={visibleColumns.selection} className="pl-4">
+        <Checkbox
+          checked={isSelected}
+          onCheckedChange={(checked) => onSelectParticipant(participant.id, Boolean(checked))}
+          aria-label={`Select participant ${participant.name}`}
+        />
+      </RosterCell>
+      <RosterCell visible={visibleColumns.avatar} className="pl-2 pr-2 md:pl-6">
+        <Link
+          href={`/participants/${participant.id}`}
+          aria-label={`View profile of ${participant.name}`}
+        >
+          <Avatar className="h-10 w-10 border hover:ring-2 hover:ring-primary transition-shadow">
+            <AvatarImage src={participant.imageUrl} alt={participant.name} data-ai-hint="person avatar" />
+            <AvatarFallback>{participant.name.substring(0, 2).toUpperCase()}</AvatarFallback>
+          </Avatar>
+        </Link>
+      </RosterCell>
+      <RosterCell visible={visibleColumns.name} className="font-medium text-foreground">
+        <Link href={`/participants/${participant.id}`} className="hover:underline text-primary">
+          {participant.name}
+        </Link>
+        <span className="mt-1 block text-xs font-normal text-muted-foreground md:hidden">
+          {participant.school} / {participant.committee}
+        </span>
+      </RosterCell>
+      <RosterCell visible={visibleColumns.school} className="hidden md:table-cell text-muted-foreground">
+        {participant.school}
+      </RosterCell>
+      <RosterCell visible={visibleColumns.committee} className="hidden lg:table-cell text-muted-foreground">
+        {participant.committee}
+      </RosterCell>
+      <RosterCell visible={visibleColumns.country} className="hidden md:table-cell text-muted-foreground">
+        {fallbackText(participant.country)}
+      </RosterCell>
+      <RosterCell visible={visibleColumns.status}>
+        <AttendanceStatusBadge
+          status={participant.status}
+          restroomBreakStartTime={participant.restroomBreakStartTime}
+          restroomThreshold={restroomThreshold}
+        />
+      </RosterCell>
+      <RosterCell visible={visibleColumns.actions} className="text-right pr-4 md:pr-6">
+        <ParticipantActions participant={participant} onEdit={onEditParticipant} />
+      </RosterCell>
     </TableRow>
   );
 });
@@ -121,81 +134,43 @@ export const ParticipantTable = React.memo(({
   onSelectParticipant,
   onSelectAll,
   isAllSelected,
-  restroomThreshold = 10
+  restroomThreshold = 10,
 }: ParticipantTableProps) => {
   const [sortKey, setSortKey] = React.useState<SortKey>('name');
   const [sortOrder, setSortOrder] = React.useState<SortOrder>('asc');
 
-  const sortedParticipants = React.useMemo(() => {
-    return [...participants].sort((a, b) => {
-      const valA = a[sortKey] || ''; // Handle undefined for optional fields like country
-      const valB = b[sortKey] || '';
-      if (valA < valB) return sortOrder === 'asc' ? -1 : 1;
-      if (valA > valB) return sortOrder === 'asc' ? 1 : -1;
-      return 0;
-    });
-  }, [participants, sortKey, sortOrder]);
+  const sortedParticipants = React.useMemo(
+    () => sortRosterItems(participants, sortKey, sortOrder),
+    [participants, sortKey, sortOrder]
+  );
+
+  const selectedIdSet = React.useMemo(
+    () => new Set(selectedParticipants),
+    [selectedParticipants]
+  );
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
-      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortKey(key);
       setSortOrder('asc');
     }
   };
 
-  const renderSortIcon = (key: SortKey) => {
-    if (sortKey !== key) return <ArrowUpDown className="ml-2 h-4 w-4 opacity-30 group-hover:opacity-70" />;
-    return sortOrder === 'asc' ?
-      <ArrowUpDown className="ml-2 h-4 w-4 opacity-100 text-primary" /> :
-      <ArrowUpDown className="ml-2 h-4 w-4 opacity-100 text-primary transform rotate-180" />;
-  };
-
   if (isLoading) {
-    return (
-      <div className="rounded-lg border shadow-sm overflow-x-auto">
-        <Table>
-          <TableHeader className="bg-muted/50">
-            <TableRow>
-              {visibleColumns.selection && <TableHead className="w-[50px] pl-4"><Skeleton className="h-5 w-5" /></TableHead>}
-              {visibleColumns.avatar && <TableHead className="w-[70px]"><Skeleton className="h-5 w-12" /></TableHead>}
-              {visibleColumns.name && <TableHead><Skeleton className="h-5 w-32" /></TableHead>}
-              {visibleColumns.school && <TableHead className="hidden md:table-cell"><Skeleton className="h-5 w-28" /></TableHead>}
-              {visibleColumns.committee && <TableHead className="hidden lg:table-cell"><Skeleton className="h-5 w-24" /></TableHead>}
-              {visibleColumns.country && <TableHead className="hidden md:table-cell"><Skeleton className="h-5 w-24" /></TableHead>}
-              {visibleColumns.status && <TableHead><Skeleton className="h-5 w-24" /></TableHead>}
-              {visibleColumns.actions && <TableHead className="text-right w-[80px]"><Skeleton className="h-5 w-10 ml-auto" /></TableHead>}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {[...Array(5)].map((_, i) => (
-              <TableRow key={`skel-row-${i}`} className="bg-background">
-                {visibleColumns.selection && <TableCell className="pl-4"><Skeleton className="h-5 w-5" /></TableCell>}
-                {visibleColumns.avatar && <TableCell><Skeleton className="h-10 w-10 rounded-full" /></TableCell>}
-                {visibleColumns.name && <TableCell><Skeleton className="h-5 w-40" /></TableCell>}
-                {visibleColumns.school && <TableCell className="hidden md:table-cell"><Skeleton className="h-5 w-32" /></TableCell>}
-                {visibleColumns.committee && <TableCell className="hidden lg:table-cell"><Skeleton className="h-5 w-28" /></TableCell>}
-                {visibleColumns.country && <TableCell className="hidden md:table-cell"><Skeleton className="h-5 w-24" /></TableCell>}
-                {visibleColumns.status && <TableCell><Skeleton className="h-6 w-28 rounded-full" /></TableCell>}
-                {visibleColumns.actions && <TableCell className="text-right"><Skeleton className="h-8 w-8 ml-auto rounded-md" /></TableCell>}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-    );
+    const visibleSkeletonCols = PARTICIPANT_SKELETON_COLUMNS.filter((col) => visibleColumns[col.key]);
+    return <RosterTableSkeleton columns={visibleSkeletonCols} rowKeyPrefix="skel-row" />;
   }
 
-  if (participants.length === 0 && !isLoading) {
+  if (participants.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] border rounded-lg shadow-sm bg-card p-10 text-center">
-        <Users className="h-24 w-24 text-muted-foreground/50 mb-6" data-ai-hint="no users group" />
-        <h3 className="text-2xl font-semibold text-foreground mb-2">No Participants Found</h3>
-        <p className="text-lg text-muted-foreground">
-          Try adjusting your search filters or add new participants to the list.
-        </p>
-      </div>
+      <RosterEmptyState
+        icon={Users}
+        iconHint="no users group"
+        title="No Participants Found"
+        description="Try adjusting your search filters or add new participants to the list."
+      />
     );
   }
 
@@ -204,78 +179,65 @@ export const ParticipantTable = React.memo(({
       <Table>
         <TableHeader className="bg-muted/50">
           <TableRow>
-            {visibleColumns.selection && (
-              <TableHead className="w-[50px] pl-4">
-                <Checkbox
-                  checked={isAllSelected && sortedParticipants.length > 0}
-                  onCheckedChange={(checked) => onSelectAll(Boolean(checked))}
-                  aria-label="Select all participants"
-                  disabled={sortedParticipants.length === 0}
-                />
-              </TableHead>
-            )}
-            {visibleColumns.avatar && <TableHead className="pl-2 pr-2 md:pl-6 w-[60px] md:w-[70px]">Avatar</TableHead>}
-            {visibleColumns.name && (
-              <TableHead className="min-w-[150px]">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" onClick={() => handleSort('name')} className="px-1 group">
-                      Name {renderSortIcon('name')}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Sort by Name</TooltipContent>
-                </Tooltip>
-              </TableHead>
-            )}
-            {visibleColumns.school && (
-              <TableHead className="hidden md:table-cell min-w-[150px]">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" onClick={() => handleSort('school')} className="px-1 group">
-                      School {renderSortIcon('school')}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Sort by School</TooltipContent>
-                </Tooltip>
-              </TableHead>
-            )}
-            {visibleColumns.committee && (
-              <TableHead className="hidden lg:table-cell min-w-[150px]">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" onClick={() => handleSort('committee')} className="px-1 group">
-                      Committee {renderSortIcon('committee')}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Sort by Committee</TooltipContent>
-                </Tooltip>
-              </TableHead>
-            )}
-            {visibleColumns.country && (
-              <TableHead className="hidden md:table-cell min-w-[120px]">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" onClick={() => handleSort('country')} className="px-1 group">
-                      Country {renderSortIcon('country')}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Sort by Country</TooltipContent>
-                </Tooltip>
-              </TableHead>
-            )}
-            {visibleColumns.status && (
-              <TableHead className="min-w-[120px]">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" onClick={() => handleSort('status')} className="px-1 group">
-                      Status {renderSortIcon('status')}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Sort by Status</TooltipContent>
-                </Tooltip>
-              </TableHead>
-            )}
-            {visibleColumns.actions && <TableHead className="text-right w-[80px] pr-4 md:pr-6">Actions</TableHead>}
+            <RosterHeadCell visible={visibleColumns.selection} className="w-[50px] pl-4">
+              <Checkbox
+                checked={isAllSelected && sortedParticipants.length > 0}
+                onCheckedChange={(checked) => onSelectAll(Boolean(checked))}
+                aria-label="Select all participants"
+                disabled={sortedParticipants.length === 0}
+              />
+            </RosterHeadCell>
+            <RosterHeadCell visible={visibleColumns.avatar} className="pl-2 pr-2 md:pl-6 w-[60px] md:w-[70px]">
+              Avatar
+            </RosterHeadCell>
+            <SortableColumnHeader
+              visible={visibleColumns.name}
+              label="Name"
+              tooltip="Sort by Name"
+              className="min-w-[150px]"
+              isActive={sortKey === 'name'}
+              sortOrder={sortOrder}
+              onSort={() => handleSort('name')}
+            />
+            <SortableColumnHeader
+              visible={visibleColumns.school}
+              label="School"
+              tooltip="Sort by School"
+              className="hidden md:table-cell min-w-[150px]"
+              isActive={sortKey === 'school'}
+              sortOrder={sortOrder}
+              onSort={() => handleSort('school')}
+            />
+            <SortableColumnHeader
+              visible={visibleColumns.committee}
+              label="Committee"
+              tooltip="Sort by Committee"
+              className="hidden lg:table-cell min-w-[150px]"
+              isActive={sortKey === 'committee'}
+              sortOrder={sortOrder}
+              onSort={() => handleSort('committee')}
+            />
+            <SortableColumnHeader
+              visible={visibleColumns.country}
+              label="Country"
+              tooltip="Sort by Country"
+              className="hidden md:table-cell min-w-[120px]"
+              isActive={sortKey === 'country'}
+              sortOrder={sortOrder}
+              onSort={() => handleSort('country')}
+            />
+            <SortableColumnHeader
+              visible={visibleColumns.status}
+              label="Status"
+              tooltip="Sort by Status"
+              className="min-w-[120px]"
+              isActive={sortKey === 'status'}
+              sortOrder={sortOrder}
+              onSort={() => handleSort('status')}
+            />
+            <RosterHeadCell visible={visibleColumns.actions} className="text-right w-[80px] pr-4 md:pr-6">
+              Actions
+            </RosterHeadCell>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -284,7 +246,7 @@ export const ParticipantTable = React.memo(({
               key={participant.id}
               participant={participant}
               visibleColumns={visibleColumns}
-              isSelected={selectedParticipants.includes(participant.id)}
+              isSelected={selectedIdSet.has(participant.id)}
               onSelectParticipant={onSelectParticipant}
               onEditParticipant={onEditParticipant}
               restroomThreshold={restroomThreshold}

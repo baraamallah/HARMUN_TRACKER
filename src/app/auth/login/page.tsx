@@ -3,7 +3,8 @@
 import * as React from 'react';
 import { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { signIn, useAuth } from '@/hooks/use-auth';
+import { useAuth } from '@/hooks/use-auth';
+import { signIn } from '@/lib/auth-session';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';

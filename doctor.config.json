@@ -1,0 +1,7 @@
+{
+  "ignore": {
+    "files": [
+      ".next-dev/**"
+    ]
+  }
+}

@@ -18,23 +18,57 @@ export function PageHeader({ eyebrow, title, description, children }: {
 }
 
 export type SyncState = 'connecting' | 'live' | 'cached' | 'error';
+
+function subscribeToConnectivity(onChange: () => void) {
+  window.addEventListener('online', onChange);
+  window.addEventListener('offline', onChange);
+  return () => {
+    window.removeEventListener('online', onChange);
+    window.removeEventListener('offline', onChange);
+  };
+}
+
+const getOnlineSnapshot = () => navigator.onLine;
+const getOnlineServerSnapshot = () => true;
+
+const syncStatus: Record<SyncState, { label: string; Icon: LucideIcon }> = {
+  connecting: { label: 'Connecting…', Icon: RefreshCw },
+  live: { label: 'Live updates', Icon: Check },
+  cached: { label: 'Connecting · showing last loaded data', Icon: RefreshCw },
+  error: { label: 'Updates interrupted', Icon: CircleAlert },
+};
+const offlineStatus = { label: 'Offline', Icon: WifiOff };
+const updateTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Beirut', hour: '2-digit', minute: '2-digit' });
+
 export function LiveStatus({ state, updatedAt, onRetry }: { state: SyncState; updatedAt?: number | null; onRetry?: () => void }) {
-  const [online, setOnline] = React.useState(true);
-  React.useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
-    update(); window.addEventListener('online', update); window.addEventListener('offline', update);
-    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
-  }, []);
-  const label = !online ? 'Offline' : state === 'live' ? 'Live updates' : state === 'cached' ? 'Connecting · showing last loaded data' : state === 'error' ? 'Updates interrupted' : 'Connecting…';
-  const Icon = !online ? WifiOff : state === 'error' ? CircleAlert : state === 'live' ? Check : RefreshCw;
-  return <div className="flex flex-wrap items-center gap-2">
-    <span role="status" className={cn('inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-medium',
-      online && state === 'live' ? 'border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-200' : 'border-border bg-muted text-muted-foreground')}>
-      <Icon className={cn('h-3.5 w-3.5', online && state === 'connecting' && 'animate-spin')} aria-hidden="true" />{label}
-    </span>
-    {updatedAt && <span className="hidden text-xs tabular-nums text-muted-foreground xl:inline">Updated {new Date(updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
-    {state === 'error' && online && onRetry && <Button variant="outline" size="sm" onClick={onRetry}>Reconnect</Button>}
-  </div>;
+  const online = React.useSyncExternalStore(subscribeToConnectivity, getOnlineSnapshot, getOnlineServerSnapshot);
+  const { label, Icon } = online ? syncStatus[state] : offlineStatus;
+  const isLive = online && state === 'live';
+  const isConnecting = online && state === 'connecting';
+  const showReconnect = online && state === 'error' && Boolean(onRetry);
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span
+        role="status"
+        className={cn(
+          'inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-medium',
+          isLive
+            ? 'border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-200'
+            : 'border-border bg-muted text-muted-foreground',
+        )}
+      >
+        <Icon className={cn('h-3.5 w-3.5', isConnecting && 'animate-spin')} aria-hidden="true" />
+        {label}
+      </span>
+      {updatedAt && (
+        <span className="hidden text-xs tabular-nums text-muted-foreground xl:inline">
+          Updated {updateTime.format(updatedAt)}
+        </span>
+      )}
+      {showReconnect && <Button variant="outline" size="sm" onClick={onRetry}>Reconnect</Button>}
+    </div>
+  );
 }
 
 export type Metric = { label: string; value: number; detail: string; icon: LucideIcon; tone?: 'teal' | 'blue' | 'amber' | 'rose'; onClick?: () => void; selected?: boolean };

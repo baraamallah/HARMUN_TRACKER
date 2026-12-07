@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useEffect, useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { usePathname } from 'next/navigation';
 import { Analytics } from '@vercel/analytics/next';
 import { Button } from '@/components/ui/button';
@@ -16,22 +16,25 @@ function readChoice(): Choice | null {
   return value === 'essential' || value === 'analytics' ? value : null;
 }
 
-export function CookiePreferences({ banner = false }: { banner?: boolean }) {
-  const [choice, setChoice] = useState<Choice | null>(null);
-  const [ready, setReady] = useState(false);
-  const [saveError, setSaveError] = useState(false);
+function subscribeToPreference(onChange: () => void) {
+  window.addEventListener(preferenceChange, onChange);
+  window.addEventListener('focus', onChange);
+  window.addEventListener('pageshow', onChange);
+  return () => {
+    window.removeEventListener(preferenceChange, onChange);
+    window.removeEventListener('focus', onChange);
+    window.removeEventListener('pageshow', onChange);
+  };
+}
 
-  useEffect(() => {
-    const refresh = () => setChoice(readChoice());
-    refresh();
-    setReady(true);
-    window.addEventListener(preferenceChange, refresh);
-    window.addEventListener('focus', refresh);
-    return () => {
-      window.removeEventListener(preferenceChange, refresh);
-      window.removeEventListener('focus', refresh);
-    };
-  }, []);
+function readServerChoice(): undefined {
+  return undefined;
+}
+
+export function CookiePreferences({ banner = false }: { banner?: boolean }) {
+  const choice = useSyncExternalStore<Choice | null | undefined>(subscribeToPreference, readChoice, readServerChoice);
+  const ready = choice !== undefined;
+  const [saveError, setSaveError] = useState(false);
 
   function save(value: Choice) {
     const secure = location.protocol === 'https:' ? '; Secure' : '';
@@ -45,7 +48,6 @@ export function CookiePreferences({ banner = false }: { banner?: boolean }) {
       return;
     }
     setSaveError(false);
-    setChoice(value);
     window.dispatchEvent(new Event(preferenceChange));
   }
 
@@ -73,19 +75,9 @@ export function CookieBanner() {
 
 export function OptionalAnalytics() {
   const pathname = usePathname();
-  const [allowed, setAllowed] = useState(false);
-  useEffect(() => {
-    function refresh() { setAllowed(readChoice() === 'analytics'); }
-    refresh();
-    window.addEventListener('pageshow', refresh);
-    window.addEventListener('focus', refresh);
-    window.addEventListener(preferenceChange, refresh);
-    return () => {
-      window.removeEventListener('pageshow', refresh);
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener(preferenceChange, refresh);
-    };
-  }, []);
+  const allowed = useSyncExternalStore<Choice | null | undefined>(
+    subscribeToPreference, readChoice, readServerChoice,
+  ) === 'analytics';
 
   if (!analyticsEnabled || !allowed || (pathname !== '/public' && pathname !== '/public/about')) return null;
   return <Analytics beforeSend={event => {

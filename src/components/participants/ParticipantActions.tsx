@@ -1,6 +1,7 @@
-
 'use client';
 
+import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import type { Participant, AttendanceStatus } from '@/types';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,33 +11,37 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuPortal
 } from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { 
-  Edit3, Trash2, MoreHorizontal, CheckCircle, XCircle, 
+  Edit3,
+  Trash2,
+  MoreHorizontal,
+  CheckCircle,
+  XCircle,
   AlertOctagon,
-  ChevronDown, Coffee, UserRound,
-  Wrench, LogOutIcon, Loader2,
+  Coffee,
+  UserRound,
+  Wrench,
+  LogOutIcon,
+  Loader2,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
 import { setParticipantAttendance, deleteRosterEntries } from '@/lib/actions';
 import { useAuth } from '@/hooks/use-auth';
+import { RosterDeleteConfirmDialog } from '@/components/roster/RosterDeleteConfirmDialog';
+import { RosterStatusSubmenu, type RosterStatusOption } from '@/components/roster/RosterStatusSubmenu';
+import { canPerformRosterAction } from '@/components/roster/roster-helpers';
+
+const PARTICIPANT_ATTENDANCE_OPTIONS: readonly RosterStatusOption<AttendanceStatus>[] = [
+  { status: 'Present', label: 'Present', icon: CheckCircle },
+  { status: 'Absent', label: 'Absent', icon: XCircle },
+  { status: 'Present On Account', label: 'Present (On Account)', icon: AlertOctagon },
+  { status: 'In Break', label: 'In Break', icon: Coffee },
+  { status: 'Restroom Break', label: 'Restroom Break', icon: UserRound },
+  { status: 'Technical Issue', label: 'Technical Issue', icon: Wrench },
+  { status: 'Stepped Out', label: 'Stepped Out', icon: LogOutIcon },
+];
 
 interface ParticipantActionsProps {
   participant: Participant;
@@ -51,7 +56,12 @@ export function ParticipantActions({ participant, onEdit }: ParticipantActionsPr
   const [isDeleting, startDeleteTransition] = useTransition();
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
 
-  const handleMarkAttendanceClientSide = async (status: AttendanceStatus) => {
+  const isBusy = isUpdatingStatus || isDeleting;
+  const canMarkAttendance = canPerformRosterAction(userAppRole);
+  const canEdit = canPerformRosterAction(userAppRole, permissions?.canEditParticipants);
+  const canDelete = canPerformRosterAction(userAppRole, permissions?.canDeleteParticipants);
+
+  const handleMarkAttendanceClientSide = (status: AttendanceStatus) => {
     startStatusUpdateTransition(async () => {
       try {
         await setParticipantAttendance([participant.id], status, 'status', participant.day);
@@ -59,19 +69,19 @@ export function ParticipantActions({ participant, onEdit }: ParticipantActionsPr
           title: 'Attendance Updated',
           description: `${participant.name}'s status set to ${status}.`,
         });
-        router.refresh(); 
-      } catch (error: any) {
-        console.error("Client-side Error marking attendance: ", error);
+        router.refresh();
+      } catch (error: unknown) {
+        console.error('Client-side Error marking attendance: ', error);
         toast({
           title: 'Error Updating Attendance',
-          description: error.message || 'An unknown error occurred client-side.',
+          description: error instanceof Error ? error.message : 'An unknown error occurred client-side.',
           variant: 'destructive',
         });
       }
     });
   };
 
-  const handleDeleteClientSide = async () => {
+  const handleDeleteClientSide = () => {
     startDeleteTransition(async () => {
       try {
         await deleteRosterEntries('participants', [participant.id]);
@@ -80,27 +90,20 @@ export function ParticipantActions({ participant, onEdit }: ParticipantActionsPr
           description: `${participant.name} has been removed.`,
         });
         setIsDeleteDialogOpen(false);
-        router.refresh(); 
-      } catch (error: any) {
-        console.error("Client-side Error deleting participant: ", error);
+        router.refresh();
+      } catch (error: unknown) {
+        console.error('Client-side Error deleting participant: ', error);
         toast({
           title: 'Error Deleting Participant',
-          description: error.message || 'An unknown error occurred while deleting participant.',
+          description:
+            error instanceof Error
+              ? error.message
+              : 'An unknown error occurred while deleting participant.',
           variant: 'destructive',
         });
       }
     });
   };
-  
-  const attendanceOptions: { status: AttendanceStatus; label: string; icon: React.ElementType }[] = [
-    { status: 'Present', label: 'Present', icon: CheckCircle },
-    { status: 'Absent', label: 'Absent', icon: XCircle },
-    { status: 'Present On Account', label: 'Present (On Account)', icon: AlertOctagon },
-    { status: 'In Break', label: 'In Break', icon: Coffee },
-    { status: 'Restroom Break', label: 'Restroom Break', icon: UserRound },
-    { status: 'Technical Issue', label: 'Technical Issue', icon: Wrench },
-    { status: 'Stepped Out', label: 'Stepped Out', icon: LogOutIcon },
-  ];
 
   return (
     <div className="flex items-center gap-1">
@@ -108,49 +111,34 @@ export function ParticipantActions({ participant, onEdit }: ParticipantActionsPr
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 w-8 p-0" disabled={isUpdatingStatus || isDeleting}>
-                {(isUpdatingStatus || isDeleting) ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
+              <Button variant="ghost" size="sm" className="h-8 w-8 p-0" disabled={isBusy}>
+                {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
                 <span className="sr-only">Open menu for {participant.name}</span>
               </Button>
             </DropdownMenuTrigger>
           </TooltipTrigger>
-          <TooltipContent>
-            Actions
-          </TooltipContent>
+          <TooltipContent>Actions</TooltipContent>
         </Tooltip>
         <DropdownMenuContent align="end" className="w-60">
           <DropdownMenuLabel>Actions for {participant.name}</DropdownMenuLabel>
           <DropdownMenuSeparator />
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger disabled={isUpdatingStatus || isDeleting || !(userAppRole === 'owner' || userAppRole === 'admin')}>
-              <ChevronDown className="mr-2 h-4 w-4" />
-              <span>Mark Attendance</span>
-            </DropdownMenuSubTrigger>
-            <DropdownMenuPortal>
-              <DropdownMenuSubContent>
-                {attendanceOptions.map(opt => (
-                  <DropdownMenuItem
-                    key={opt.status}
-                    onClick={() => handleMarkAttendanceClientSide(opt.status)}
-                    disabled={isUpdatingStatus || isDeleting || participant.status === opt.status}
-                    className={participant.status === opt.status ? "bg-accent/50 text-accent-foreground" : ""}
-                  >
-                    <opt.icon className="mr-2 h-4 w-4" />
-                    {opt.label}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuPortal>
-          </DropdownMenuSub>
+          <RosterStatusSubmenu
+            triggerLabel="Mark Attendance"
+            currentStatus={participant.status}
+            options={PARTICIPANT_ATTENDANCE_OPTIONS}
+            triggerDisabled={isBusy || !canMarkAttendance}
+            itemDisabled={isBusy}
+            onSelectStatus={handleMarkAttendanceClientSide}
+          />
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => onEdit(participant)} disabled={isUpdatingStatus || isDeleting || !(userAppRole === 'owner' || (userAppRole === 'admin' && permissions?.canEditParticipants))}>
+          <DropdownMenuItem onClick={() => onEdit(participant)} disabled={isBusy || !canEdit}>
             <Edit3 className="mr-2 h-4 w-4" />
             Edit Details
           </DropdownMenuItem>
-          <DropdownMenuItem 
-            onClick={() => setIsDeleteDialogOpen(true)} 
-            className="text-destructive hover:!text-destructive focus:!text-destructive focus:!bg-destructive/10" 
-            disabled={isUpdatingStatus || isDeleting || !(userAppRole === 'owner' || (userAppRole === 'admin' && permissions?.canDeleteParticipants))}
+          <DropdownMenuItem
+            onClick={() => setIsDeleteDialogOpen(true)}
+            className="text-destructive hover:!text-destructive focus:!text-destructive focus:!bg-destructive/10"
+            disabled={isBusy || !canDelete}
           >
             <Trash2 className="mr-2 h-4 w-4" />
             Delete Participant
@@ -158,27 +146,15 @@ export function ParticipantActions({ participant, onEdit }: ParticipantActionsPr
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <AlertDialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Confirm Deletion</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to permanently delete {participant.name}? 
-              This action cannot be undone and will remove their data from the system.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
-            <AlertDialogAction 
-              onClick={handleDeleteClientSide} 
-              disabled={isDeleting} 
-              className="bg-destructive hover:bg-destructive/90"
-            >
-              {isDeleting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Deleting...</> : 'Yes, Delete'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <RosterDeleteConfirmDialog
+        open={isDeleteDialogOpen}
+        onOpenChange={setIsDeleteDialogOpen}
+        title="Confirm Deletion"
+        description={`Are you sure you want to permanently delete ${participant.name}? This action cannot be undone and will remove their data from the system.`}
+        confirmLabel="Yes, Delete"
+        isDeleting={isDeleting}
+        onConfirm={handleDeleteClientSide}
+      />
     </div>
   );
 }

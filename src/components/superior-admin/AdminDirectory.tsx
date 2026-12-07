@@ -1,17 +1,13 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Loader2, Plus, Search, Trash2, type LucideIcon } from 'lucide-react';
-import {
-  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import type { LucideIcon } from 'lucide-react';
 import { useLiveData } from '@/hooks/use-live-data';
 import { useToast } from '@/hooks/use-toast';
 import { changeDirectory } from '@/lib/actions';
 import { matchesSearch } from '@/lib/dashboard-filters';
+import { AdminDirectoryForm } from './AdminDirectoryForm';
+import { AdminDirectoryList } from './AdminDirectoryList';
 
 interface AdminDirectoryProps {
   directory: Parameters<typeof changeDirectory>[0];
@@ -19,6 +15,43 @@ interface AdminDirectoryProps {
   item: string;
   icon: LucideIcon;
   load: (signal: AbortSignal) => Promise<string[]>;
+}
+
+function getDirectoryValidationError(
+  entry: string,
+  remove: boolean,
+  entries: string[],
+  item: string,
+): string | null {
+  if (!entry) return `Enter a ${item} name.`;
+  if (!remove && entries.includes(entry)) return `This ${item} already exists.`;
+  return null;
+}
+
+function formatDirectoryError(failure: unknown, remove: boolean, item: string, label: string): string {
+  const assigned = remove && failure instanceof Error && 'code' in failure && failure.code === '23503';
+  if (assigned) return `This ${item} is still assigned to one or more records. Update those records first.`;
+  return failure instanceof Error ? failure.message : `Could not update ${label.toLowerCase()}.`;
+}
+
+function formatEntryCount(count: number): string {
+  return `${count} ${count === 1 ? 'entry' : 'entries'}`;
+}
+
+function restoreDirectoryFocus(
+  wasRemoved: boolean,
+  trigger: HTMLButtonElement | null,
+  fallbackInput: HTMLInputElement | null,
+) {
+  if (!wasRemoved && trigger?.isConnected && !trigger.disabled) {
+    trigger.focus();
+    return;
+  }
+  fallbackInput?.focus();
+}
+
+function shouldShowDirectorySearch(entryCount: number, search: string): boolean {
+  return entryCount > 6 || Boolean(search);
 }
 
 export function AdminDirectory({ directory, label, item, icon: Icon, load }: AdminDirectoryProps) {
@@ -35,18 +68,25 @@ export function AdminDirectory({ directory, label, item, icon: Icon, load }: Adm
   const removed = useRef(false);
 
   const entries = live.data ?? [];
-  const filtered = entries.filter(entry => matchesSearch([entry], search));
+  const filtered = entries.filter((entry) => matchesSearch([entry], search));
+
+  function finishSave(entry: string, remove: boolean) {
+    if (remove) {
+      removed.current = true;
+      setTarget(null);
+      return;
+    }
+    setName('');
+    if (!matchesSearch([entry], search)) setSearch('');
+    nameInput.current?.focus();
+  }
 
   async function save(entry: string, remove: boolean) {
     if (saving.current) return;
     setError('');
-    if (!entry) {
-      setError(`Enter a ${item} name.`);
-      nameInput.current?.focus();
-      return;
-    }
-    if (!remove && entries.includes(entry)) {
-      setError(`This ${item} already exists.`);
+    const validationError = getDirectoryValidationError(entry, remove, entries, item);
+    if (validationError) {
+      setError(validationError);
       nameInput.current?.focus();
       return;
     }
@@ -55,108 +95,88 @@ export function AdminDirectory({ directory, label, item, icon: Icon, load }: Adm
     setPending(true);
     try {
       await changeDirectory(directory, entry, remove);
-      if (remove) {
-        removed.current = true;
-        setTarget(null);
-      } else {
-        setName('');
-        if (!matchesSearch([entry], search)) setSearch('');
-        nameInput.current?.focus();
-      }
+      finishSave(entry, remove);
       live.refresh();
       toast({ title: remove ? 'Directory entry removed' : 'Directory entry added', description: entry });
     } catch (failure) {
-      const assigned = remove && failure instanceof Error && 'code' in failure && failure.code === '23503';
-      setError(assigned ? `This ${item} is still assigned to one or more records. Update those records first.`
-        : failure instanceof Error ? failure.message : `Could not update ${label.toLowerCase()}.`);
+      setError(formatDirectoryError(failure, remove, item, label));
     } finally {
       saving.current = false;
       setPending(false);
     }
   }
 
-  return <section aria-labelledby={`${directory}-heading`} className="min-w-0 overflow-hidden rounded-xl border bg-card">
-    <div className="flex items-center gap-3 border-b bg-muted/45 px-4 py-3">
-      <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-      <h3 id={`${directory}-heading`} className="flex-1 text-sm font-semibold">{label}</h3>
-      {live.data && <span className="text-xs tabular-nums text-muted-foreground">{entries.length} {entries.length === 1 ? 'entry' : 'entries'}</span>}
-    </div>
+  function handleDialogOpenChange(open: boolean) {
+    if (!open && !saving.current) {
+      setTarget(null);
+      setError('');
+    }
+  }
 
-    <div className="space-y-3 p-4">
-      <form className="grid grid-cols-[minmax(0,1fr)_auto] items-stretch gap-2" onSubmit={event => {
-        event.preventDefault();
-        void save(name.trim(), false);
-      }}>
-        <Input ref={nameInput} aria-label={`New ${item} name`} aria-describedby={error && !target ? `${directory}-entry-error` : undefined}
-          className="h-11 min-w-0" placeholder={`New ${item}`} value={name} onChange={event => {
-          setName(event.target.value);
-          setError('');
-        }} readOnly={pending} />
-        <Button type="submit" className="min-h-11 whitespace-nowrap px-3" disabled={pending}
-          aria-busy={pending && !target} aria-label={pending && !target ? `Adding ${item}` : `Add ${item}`}>
-          {pending && !target ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" /> : <Plus className="size-4" aria-hidden="true" />}
-          Add
-        </Button>
-      </form>
-      {error && !target && <p id={`${directory}-entry-error`} role="alert" className="text-sm text-destructive">{error}</p>}
+  function handleDialogCloseAutoFocus(event: Event) {
+    event.preventDefault();
+    restoreDirectoryFocus(removed.current, removeTrigger.current, nameInput.current);
+  }
 
-      {(entries.length > 6 || search) && <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-        <Input type="search" aria-label={`Filter ${label.toLowerCase()}`} placeholder={`Filter ${label.toLowerCase()}`} className="pl-9"
-          value={search} onChange={event => setSearch(event.target.value)} />
-      </div>}
+  return (
+    <section aria-labelledby={`${directory}-heading`} className="min-w-0 overflow-hidden rounded-xl border bg-card">
+      <div className="flex items-center gap-3 border-b bg-muted/45 px-4 py-3">
+        <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+        <h3 id={`${directory}-heading`} className="flex-1 text-sm font-semibold">
+          {label}
+        </h3>
+        {live.data && (
+          <span className="text-xs tabular-nums text-muted-foreground">{formatEntryCount(entries.length)}</span>
+        )}
+      </div>
 
-      {live.error && <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
-        <p role="alert" className="text-sm text-muted-foreground">{live.data ? 'Directory updates interrupted' : `Could not load ${label.toLowerCase()}`}</p>
-        <Button type="button" size="sm" variant="outline" onClick={live.refresh}>Retry</Button>
-      </div>}
+      <div className="space-y-3 p-4">
+        <AdminDirectoryForm
+          directory={directory}
+          label={label}
+          item={item}
+          name={name}
+          search={search}
+          error={error}
+          pending={pending}
+          hasTarget={target !== null}
+          showSearch={shouldShowDirectorySearch(entries.length, search)}
+          nameInputRef={nameInput}
+          onNameChange={(value) => {
+            setName(value);
+            setError('');
+          }}
+          onSearchChange={setSearch}
+          onAdd={() => {
+            void save(name.trim(), false);
+          }}
+        />
 
-      {live.loading && <p role="status" className="px-1 text-sm text-muted-foreground">Loading {label.toLowerCase()}…</p>}
-      {live.data && filtered.length === 0 && <p className="rounded-lg border border-dashed px-3 py-4 text-sm text-muted-foreground">
-        {search.trim() ? 'No matching entries' : `No ${label.toLowerCase()} added`}
-      </p>}
-
-      <AlertDialog open={target !== null} onOpenChange={open => {
-        if (!open && !saving.current) {
-          setTarget(null);
-          setError('');
-        }
-      }}>
-        {filtered.length > 0 && <ul aria-label={label} className="max-h-64 divide-y overflow-y-auto rounded-lg border">
-          {filtered.map(entry => <li key={entry} className="flex min-h-11 items-center gap-2 px-3 hover:bg-muted/50">
-            <span className="min-w-0 flex-1 break-words text-sm">{entry}</span>
-            <Button type="button" variant="ghost" size="icon" className="shrink-0 text-muted-foreground hover:text-destructive"
-              aria-label={`Remove ${item} ${entry}`} aria-haspopup="dialog" disabled={pending} onClick={event => {
-                removeTrigger.current = event.currentTarget;
-                removed.current = false;
-                setError('');
-                setTarget(entry);
-              }}>
-              <Trash2 className="size-4" strokeWidth={1.5} aria-hidden="true" />
-            </Button>
-          </li>)}
-        </ul>}
-        <AlertDialogContent onCloseAutoFocus={event => {
-          event.preventDefault();
-          const trigger = removeTrigger.current;
-          if (!removed.current && trigger?.isConnected && !trigger.disabled) trigger.focus();
-          else nameInput.current?.focus();
-        }}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove {item}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Remove “{target}” from the available directory options. Review any participant or staff records assigned to it before removing it.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-            <Button type="button" variant="destructive" disabled={pending || !target} onClick={() => { if (target) void save(target, true); }}>
-              {pending ? 'Removing…' : 'Remove entry'}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
-  </section>;
+        <AdminDirectoryList
+          label={label}
+          item={item}
+          entries={filtered}
+          hasData={Boolean(live.data)}
+          loading={live.loading}
+          loadError={live.error}
+          search={search}
+          pending={pending}
+          target={target}
+          dialogError={error}
+          onRetry={live.refresh}
+          onRequestRemove={(entry, trigger) => {
+            removeTrigger.current = trigger;
+            removed.current = false;
+            setError('');
+            setTarget(entry);
+          }}
+          onDialogOpenChange={handleDialogOpenChange}
+          onDialogCloseAutoFocus={handleDialogCloseAutoFocus}
+          onConfirmRemove={() => {
+            if (target) void save(target, true);
+          }}
+        />
+      </div>
+    </section>
+  );
 }

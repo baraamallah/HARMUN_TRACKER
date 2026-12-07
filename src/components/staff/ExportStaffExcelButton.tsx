@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
-import { FileSpreadsheet, Loader2 } from 'lucide-react';
+import { FileSpreadsheet } from 'lucide-react';
 import type { StaffMember } from '@/types';
 import { useToast } from '@/hooks/use-toast';
 import * as XLSX from 'xlsx';
@@ -10,11 +10,11 @@ import {
     Dialog,
     DialogContent,
     DialogDescription,
-    DialogFooter,
     DialogHeader,
     DialogTitle,
     DialogTrigger,
 } from '@/components/ui/dialog';
+import { ExportExcelDialogFooter } from '@/components/roster/ExportExcelDialogFooter';
 
 interface ExportStaffExcelButtonProps {
     staffMembers: StaffMember[];
@@ -147,24 +147,11 @@ export function ExportStaffExcelButton({
                         This will export {staffMembers.length} staff members from the current view.
                      </p>
                 </div>
-                <DialogFooter>
-                    <Button variant="outline" onClick={() => setIsOpen(false)} disabled={isExporting}>
-                        Cancel
-                    </Button>
-                    <Button onClick={exportToExcel} disabled={isExporting}>
-                        {isExporting ? (
-                            <>
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                Exporting...
-                            </>
-                        ) : (
-                            <>
-                                <FileSpreadsheet className="mr-2 h-4 w-4" />
-                                Export
-                            </>
-                        )}
-                    </Button>
-                </DialogFooter>
+                <ExportExcelDialogFooter
+                    isExporting={isExporting}
+                    onCancel={() => setIsOpen(false)}
+                    onExport={exportToExcel}
+                />
             </DialogContent>
         </Dialog>
     );
