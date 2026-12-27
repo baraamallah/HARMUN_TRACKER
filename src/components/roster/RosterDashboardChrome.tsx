@@ -87,7 +87,7 @@ export interface RosterSummaryMetric {
 }
 
 interface RosterSummaryBarProps {
-  currentDay: string;
+  currentDay?: string;
   summaryTitle: string;
   metrics: readonly RosterSummaryMetric[];
 }
@@ -104,7 +104,7 @@ export function RosterSummaryBar({
         <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2">
           <span className="text-xs sm:text-sm font-medium text-muted-foreground">Conference Day:</span>
           <span className="text-lg sm:text-xl font-bold text-foreground">
-            {currentDay === 'day1' ? 'Day 1' : 'Day 2'}
+            {currentDay === 'day2' ? 'Day 2' : 'Day 1'}
           </span>
         </div>
       </div>

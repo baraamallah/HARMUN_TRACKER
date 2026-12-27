@@ -1,5 +1,8 @@
 'use client';
 
+import Link from 'next/link';
+import { Gavel } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -61,8 +64,16 @@ export function SessionHeader({
         </div>
       ) : null}
       {selectedCommittee ? (
-        <div className="flex justify-center">
+        <div className="flex flex-wrap items-center justify-center gap-3">
           <LiveStatus state={liveState} updatedAt={liveUpdatedAt} onRetry={onRetry} />
+          <Button asChild size="sm" variant="outline">
+            <Link
+              href={`/session/live?committee=${encodeURIComponent(selectedCommittee)}`}
+            >
+              <Gavel className="mr-1.5 h-4 w-4" />
+              Open Chair Console
+            </Link>
+          </Button>
         </div>
       ) : null}
     </header>

@@ -14,8 +14,12 @@ function configuration() {
 }
 
 export function getSupabase() {
+  const cookieDomain = process.env.NEXT_PUBLIC_AUTH_COOKIE_DOMAIN?.trim() || undefined;
   return browserClient ??= createBrowserClient(...configuration(), {
-    cookieOptions: { secure: typeof window !== 'undefined' && window.location.protocol === 'https:' },
+    cookieOptions: {
+      secure: typeof window !== 'undefined' && window.location.protocol === 'https:',
+      ...(cookieDomain ? { domain: cookieDomain } : {}),
+    },
   });
 }
 

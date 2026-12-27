@@ -1,4 +1,4 @@
-import { Home, CalendarDays, Users2, QrCode, Clipboard, BarChart, ShieldCheck, ScrollText, Settings2, type LucideIcon } from 'lucide-react';
+import { Home, CalendarDays, Gavel, Users2, QrCode, Clipboard, BarChart, ShieldCheck, ScrollText, Settings2, type LucideIcon } from 'lucide-react';
 import type { AdminManagedUser, UserRole } from '../types';
 
 export const workspaceNavGroups = ['Conference', 'Check-in', 'Administration'] as const;
@@ -13,6 +13,7 @@ interface NavItem {
 const baseNavItems: NavItem[] = [
   { group: 'Conference', href: '/', icon: Home, label: 'Attendance' },
   { group: 'Conference', href: '/in-session', icon: CalendarDays, label: 'Committee sessions' },
+  { group: 'Conference', href: '/session/setup', icon: Gavel, label: 'Chair console' },
   { group: 'Conference', href: '/staff', icon: Users2, label: 'Staff' },
   { group: 'Check-in', href: '/checkin', icon: QrCode, label: 'Check-in' },
   { group: 'Check-in', href: '/staff-checkin', icon: Clipboard, label: 'Staff check-in' },
@@ -28,7 +29,8 @@ const ownerOnlyNavItems: NavItem[] = [
 ];
 
 export function workspaceNavItems(userAppRole: UserRole | null, permissions?: Partial<NonNullable<AdminManagedUser['permissions']>>) {
-  if (userAppRole === 'session_manager') return [baseNavItems[1], baseNavItems[3]];
+  if (userAppRole === 'security') return [baseNavItems[4], baseNavItems[5]];
+  if (userAppRole === 'session_manager') return [baseNavItems[1], baseNavItems[2], baseNavItems[4]];
 
   const items: NavItem[] = [...baseNavItems];
   if (userAppRole === 'owner') {
@@ -52,5 +54,12 @@ export function workspaceNavItems(userAppRole: UserRole | null, permissions?: Pa
 export function activeWorkspacePath(pathname: string) {
   if (pathname.startsWith('/participants/')) return '/';
   if (pathname.startsWith('/staff/')) return '/staff';
+  if (pathname.startsWith('/session/')) return '/session/setup';
   return pathname;
+}
+
+export function defaultWorkspacePath(role: UserRole | null): string {
+  if (role === 'security') return '/checkin';
+  if (role === 'session_manager') return '/session/live';
+  return '/';
 }

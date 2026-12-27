@@ -18,15 +18,18 @@ export const MANAGER_PERMISSIONS = [
 
 export function buildAccountDefaultValues(adminToEdit: AdminManagedUser | null): AccountInput {
   const isManager = adminToEdit?.role === 'session_manager';
+  const isSecurity = adminToEdit?.role === 'security';
   return {
     email: adminToEdit?.email ?? '',
     password: adminToEdit ? undefined : '',
     displayName: adminToEdit?.displayName ?? '',
-    role: isManager ? 'session_manager' : 'admin',
+    role: isManager ? 'session_manager' : isSecurity ? 'security' : 'admin',
     defaultCommittee: adminToEdit?.defaultCommittee ?? '',
     permissions: isManager
       ? { canReceiveNotifications: adminToEdit.permissions?.canReceiveNotifications ?? false }
-      : adminToEdit?.permissions ?? {},
+      : isSecurity
+        ? {}
+        : adminToEdit?.permissions ?? {},
   };
 }
 
@@ -56,7 +59,9 @@ export async function persistWorkspaceAccess(
           ...workspaceAccountSchema.shape.permissions.parse({}),
           canReceiveNotifications: values.permissions.canReceiveNotifications,
         }
-      : values.permissions;
+      : values.role === 'security'
+        ? workspaceAccountSchema.shape.permissions.parse({})
+        : values.permissions;
   const { password, ...account } = values;
   const access = { ...account, permissions: nextPermissions };
 

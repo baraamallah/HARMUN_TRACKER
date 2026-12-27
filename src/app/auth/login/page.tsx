@@ -5,6 +5,7 @@ import { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/hooks/use-auth';
 import { signIn } from '@/lib/auth-session';
+import { defaultWorkspacePath } from '@/lib/workspace-navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -23,13 +24,15 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 function LoginPageInternal() {
   const searchParams = useSearchParams();
   const redirect = searchParams.get('redirect');
-  const target = redirect?.startsWith('/') && !redirect.startsWith('//') && !/[\\\s]/.test(redirect) &&
-    !/^\/auth(?:[/?#]|$)/i.test(redirect) ? redirect : '/';
-  const { loggedInUser } = useAuth();
+  const explicitTarget = redirect?.startsWith('/') && !redirect.startsWith('//') && !/[\\\s]/.test(redirect) &&
+    !/^\/auth(?:[/?#]|$)/i.test(redirect) ? redirect : null;
+  const { loggedInUser, userAppRole, authSessionLoading } = useAuth();
   const submitting = React.useRef(false);
   React.useEffect(() => {
-    if (loggedInUser && !submitting.current) window.location.replace(target);
-  }, [loggedInUser, target]);
+    if (loggedInUser && !authSessionLoading && !submitting.current) {
+      window.location.replace(explicitTarget ?? defaultWorkspacePath(userAppRole));
+    }
+  }, [authSessionLoading, explicitTarget, loggedInUser, userAppRole]);
   const [showPassword, setShowPassword] = React.useState(false);
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
@@ -43,7 +46,12 @@ function LoginPageInternal() {
     setError(null);
     try {
       await signIn(email, password);
-      window.location.replace(target);
+      if (explicitTarget) {
+        window.location.replace(explicitTarget);
+      } else {
+        // Wait for auth context to load the account role before redirecting.
+        submitting.current = false;
+      }
     } catch (error) {
       const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
       const message = code === 'invalid_credentials' ? 'Invalid email or password.'

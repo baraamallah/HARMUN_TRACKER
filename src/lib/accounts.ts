@@ -54,7 +54,7 @@ export async function getManagedAccounts(signal?: AbortSignal) {
 }
 
 export async function assignAccountRole(account: {
-  authUid: string; email: string; role: 'admin' | 'session_manager'; defaultCommittee?: string;
+  authUid: string; email: string; role: 'admin' | 'session_manager' | 'security'; defaultCommittee?: string;
   displayName?: string; permissions: AdminManagedUser['permissions'];
 }) {
   requireData(await getSupabase().rpc('assign_account_role', {

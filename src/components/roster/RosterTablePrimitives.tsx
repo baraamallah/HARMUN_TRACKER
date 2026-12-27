@@ -25,7 +25,7 @@ export interface RosterSkeletonColumn {
 }
 
 interface RosterCellProps {
-  visible: boolean;
+  visible?: boolean;
   className?: string;
   children: React.ReactNode;
 }
@@ -36,7 +36,7 @@ export function RosterCell({ visible, className, children }: RosterCellProps) {
 }
 
 interface RosterHeadCellProps {
-  visible: boolean;
+  visible?: boolean;
   className?: string;
   children: React.ReactNode;
 }
@@ -47,7 +47,7 @@ export function RosterHeadCell({ visible, className, children }: RosterHeadCellP
 }
 
 interface SortableColumnHeaderProps {
-  visible: boolean;
+  visible?: boolean;
   label: string;
   isActive: boolean;
   sortOrder: 'asc' | 'desc';

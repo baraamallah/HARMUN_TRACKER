@@ -38,7 +38,7 @@ export const profileFormSchema = z.object({
 export const workspaceAccountSchema = z.object({
   email: z.string().trim().max(254).email({ message: 'Invalid email address.' }),
   displayName: z.string().trim().max(100).optional(),
-  role: z.enum(['admin', 'session_manager']).default('admin'),
+  role: z.enum(['admin', 'session_manager', 'security']).default('admin'),
   defaultCommittee: z.string().optional(),
   permissions: z.object({
     canEditParticipants: z.boolean().default(false),

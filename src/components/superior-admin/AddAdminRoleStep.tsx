@@ -35,8 +35,9 @@ export function AddAdminRoleStep({
   clearErrors,
 }: AddAdminRoleStepProps) {
   const isManager = role === 'session_manager';
+  const isSecurity = role === 'security';
   const committeeOptions = getCommitteeOptions(committees.data, committee);
-  const groups = isManager ? MANAGER_PERMISSIONS : permissionGroups;
+  const groups = isManager ? MANAGER_PERMISSIONS : isSecurity ? [] : permissionGroups;
 
   return (
     <div className="space-y-4">
@@ -55,12 +56,15 @@ export function AddAdminRoleStep({
           <SelectContent>
             <SelectItem value="admin">{roleLabels.admin}</SelectItem>
             <SelectItem value="session_manager">{roleLabels.session_manager}</SelectItem>
+            <SelectItem value="security">{roleLabels.security}</SelectItem>
           </SelectContent>
         </Select>
         <p className="text-sm text-muted-foreground">
           {isManager
-            ? 'Manage attendance and check-in for one assigned committee.'
-            : 'View attendance and staff records. Choose additional permissions below.'}
+            ? 'Manage attendance, check-in, and the Chair Console for one assigned committee.'
+            : isSecurity
+              ? 'Scan delegate and staff QR codes and record check-in only.'
+              : 'View attendance and staff records. Choose additional permissions below.'}
         </p>
       </div>
 

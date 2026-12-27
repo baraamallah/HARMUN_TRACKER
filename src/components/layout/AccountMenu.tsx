@@ -18,7 +18,7 @@ import { useToast } from '@/hooks/use-toast';
 import { signOut } from '@/lib/auth-session';
 import type { AdminManagedUser, UserRole } from '@/types';
 
-function getAvatarFallback(displayName?: string, email?: string) {
+function getAvatarFallback(displayName?: string | null, email?: string | null) {
   if (displayName) return displayName.substring(0, 2).toUpperCase();
   if (email) return email.substring(0, 2).toUpperCase();
   return 'U';

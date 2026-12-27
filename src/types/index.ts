@@ -105,7 +105,7 @@ export interface StaffVisibleColumns {
 }
 
 
-export type UserRole = 'owner' | 'admin' | 'session_manager' | 'user';
+export type UserRole = 'owner' | 'admin' | 'session_manager' | 'security' | 'user';
 
 export type LogLevel = 'debug' | 'info' | 'warning' | 'error';
 export type LogCategory = 'authentication' | 'data_change' | 'user_action' | 'system_event' | 'error' | 'security';
