@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { AlertTriangle, Clock, Info, Shield, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import { ElasticScroll } from '@/components/ui/elastic-scroll';
+import { SwipeableItem } from '@/components/ui/swipeable-item';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import type { RestroomAlert } from '@/hooks/use-restroom-alerts';
@@ -179,40 +180,42 @@ export function NotificationTabs({
 
       {hasRestroom && (
         <TabsContent value="restroom" className="mt-0">
-          <ScrollArea className="max-h-80">
+          <ElasticScroll className="max-h-80">
             <div className="divide-y">
               {visibleAlerts.map(alert => {
                 const key = getAlertKey(alert);
                 return (
-                  <RestroomNotification
-                    key={key}
-                    alert={alert}
-                    markingBack={markingBack === alert.participantId}
-                    disableMarkBack={markingBack !== null}
-                    onMarkBack={() => onMarkBack(alert)}
-                    onDismiss={() => onDismissRestroom(key)}
-                  />
+                  <SwipeableItem key={key} onSwipeDismiss={() => onDismissRestroom(key)}>
+                    <RestroomNotification
+                      alert={alert}
+                      markingBack={markingBack === alert.participantId}
+                      disableMarkBack={markingBack !== null}
+                      onMarkBack={() => onMarkBack(alert)}
+                      onDismiss={() => onDismissRestroom(key)}
+                    />
+                  </SwipeableItem>
                 );
               })}
             </div>
-          </ScrollArea>
+          </ElasticScroll>
         </TabsContent>
       )}
 
       {hasSystem && (
         <TabsContent value="system" className="mt-0">
-          <ScrollArea className="max-h-80">
+          <ElasticScroll className="max-h-80">
             <div className="divide-y">
               {visibleSystemNotifications.map(notification => (
-                <SystemNotificationRow
-                  key={notification.id}
-                  notification={notification}
-                  onNavigate={onNavigate}
-                  onDismiss={() => onDismissSystem(notification.id)}
-                />
+                <SwipeableItem key={notification.id} onSwipeDismiss={() => onDismissSystem(notification.id)}>
+                  <SystemNotificationRow
+                    notification={notification}
+                    onNavigate={onNavigate}
+                    onDismiss={() => onDismissSystem(notification.id)}
+                  />
+                </SwipeableItem>
               ))}
             </div>
-          </ScrollArea>
+          </ElasticScroll>
         </TabsContent>
       )}
     </Tabs>

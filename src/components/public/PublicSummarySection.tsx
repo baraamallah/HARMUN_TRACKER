@@ -1,28 +1,32 @@
 'use client';
 
-import { Calendar } from 'lucide-react';
+import { AlertTriangle, Calendar, Mail, RefreshCw } from 'lucide-react';
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { PublicFilterSelect } from './PublicFilterSelect';
 import { DAY_FILTER_OPTIONS, type DayFilter } from './public-roll-call-helpers';
 
 export function PublicUnavailableNotice({ onRetry }: { onRetry: () => void }) {
   return (
-    <section aria-labelledby="roll-call-unavailable" className="space-y-3 rounded-xl border bg-card p-4 sm:p-6">
-      <h2 id="roll-call-unavailable" className="font-semibold">
-        Public Sheets are unavailable
-      </h2>
-      <p className="text-sm text-muted-foreground">
+    <Alert variant="warning" role="status" className="p-4 sm:p-5">
+      <AlertTriangle aria-hidden="true" />
+      <AlertTitle id="roll-call-unavailable">Public Sheets are unavailable</AlertTitle>
+      <AlertDescription>
         Contact the conference team for attendance information while Public Sheets are being set up.
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button asChild variant="outline">
-          <a href="mailto:info@harmun.org">Contact HARMUN</a>
+      </AlertDescription>
+      <AlertAction>
+        <Button asChild variant="outline" size="sm">
+          <a href="mailto:info@harmun.org">
+            <Mail aria-hidden="true" />
+            <span>Contact HARMUN</span>
+          </a>
         </Button>
-        <Button type="button" variant="ghost" onClick={onRetry}>
-          Check again
+        <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
+          <RefreshCw aria-hidden="true" />
+          <span>Check again</span>
         </Button>
-      </div>
-    </section>
+      </AlertAction>
+    </Alert>
   );
 }
 

@@ -1,8 +1,10 @@
 'use client';
 
-import { Controller, type Control, type FieldErrors } from 'react-hook-form';
+import { Controller, useWatch, type Control, type FieldErrors } from 'react-hook-form';
+import { Check, Circle } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { cn } from '@/lib/utils';
 import type { AccountInput, AccountValues } from './add-admin-helpers';
 
 interface AddAdminAccountStepProps {
@@ -11,7 +13,16 @@ interface AddAdminAccountStepProps {
   isEditing: boolean;
 }
 
+const PASSWORD_RULES = [
+  { id: 'length', label: 'At least 12 characters', required: true, test: (v: string) => v.length >= 12 },
+  { id: 'case', label: 'Upper & lowercase letters', required: false, test: (v: string) => /[a-z]/.test(v) && /[A-Z]/.test(v) },
+  { id: 'numOrSym', label: 'Number or symbol', required: false, test: (v: string) => /[\d\W_]/.test(v) },
+] as const;
+
 export function AddAdminAccountStep({ control, errors, isEditing }: AddAdminAccountStepProps) {
+  const passwordValue = useWatch({ control, name: 'password' }) ?? '';
+  const showChecklist = !isEditing && (passwordValue.length > 0 || Boolean(errors.password));
+
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <div className="space-y-2">
@@ -72,6 +83,44 @@ export function AddAdminAccountStep({ control, errors, isEditing }: AddAdminAcco
           >
             {errors.password?.message ?? 'Use at least 12 characters.'}
           </p>
+
+          {showChecklist && (
+            <ul
+              aria-live="polite"
+              className="space-y-1.5 rounded-lg border bg-muted/35 p-2.5 text-xs animate-content-fade"
+            >
+              {PASSWORD_RULES.map((rule) => {
+                const met = rule.test(passwordValue);
+                return (
+                  <li
+                    key={rule.id}
+                    className={cn(
+                      'flex items-center gap-2 transition-colors duration-200',
+                      met
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : rule.required && errors.password
+                          ? 'text-destructive'
+                          : 'text-muted-foreground',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'flex size-4 shrink-0 items-center justify-center rounded-full transition-transform duration-200',
+                        met ? 'scale-100 bg-emerald-500/15' : 'scale-90',
+                      )}
+                      aria-hidden="true"
+                    >
+                      {met ? <Check className="size-3" /> : <Circle className="size-2.5 opacity-60" />}
+                    </span>
+                    <span>
+                      {rule.label}
+                      {!rule.required && <span className="ml-1 opacity-65">(recommended)</span>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       )}
 

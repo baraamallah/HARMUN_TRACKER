@@ -11,8 +11,23 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { CheckCircle, Loader2, UploadCloud } from 'lucide-react';
+import { StepProgress, type StepItem } from '@/components/ui/step-progress';
 
 export type RosterImportStep = 'upload' | 'preview' | 'importing' | 'complete';
+
+const IMPORT_STEPS: readonly StepItem[] = [
+  { id: 'upload', label: 'Upload' },
+  { id: 'preview', label: 'Preview' },
+  { id: 'importing', label: 'Import' },
+  { id: 'complete', label: 'Done' },
+];
+
+const STEP_INDEX: Record<RosterImportStep, number> = {
+  upload: 0,
+  preview: 1,
+  importing: 2,
+  complete: 3,
+};
 
 interface RosterImportDialogShellProps {
   isOpen: boolean;
@@ -66,7 +81,10 @@ export function RosterImportDialogShell({
             {getStepTitle(step, uploadTitle)}
           </DialogTitle>
         </DialogHeader>
-        {children}
+        <StepProgress steps={IMPORT_STEPS} currentIndex={STEP_INDEX[step]} className="py-1" />
+        <div key={step} className="animate-content-fade">
+          {children}
+        </div>
         <DialogFooter className="mt-4">
           {step === 'upload' && (
             <Button type="button" variant="outline" onClick={onClose}>

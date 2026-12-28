@@ -141,7 +141,7 @@ export function RosterEmptyState({
   description,
 }: RosterEmptyStateProps) {
   return (
-    <div className="flex flex-col items-center justify-center min-h-[400px] border rounded-lg shadow-sm bg-card p-10 text-center">
+    <div className="animate-empty-state flex flex-col items-center justify-center min-h-[400px] border rounded-lg shadow-sm bg-card p-10 text-center">
       <Icon className="h-24 w-24 text-muted-foreground/50 mb-6" data-ai-hint={iconHint} />
       <h3 className="text-2xl font-semibold text-foreground mb-2">{title}</h3>
       <p className="text-lg text-muted-foreground">{description}</p>

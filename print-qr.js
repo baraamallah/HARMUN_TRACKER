@@ -1,5 +1,5 @@
-const os = require('node:os');
-const qrcode = require('qrcode-terminal');
+import os from 'node:os';
+import qrcode from 'qrcode-terminal';
 
 const port = process.env.PORT || 3000;
 const interfaces = Object.entries(os.networkInterfaces());

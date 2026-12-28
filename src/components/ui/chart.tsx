@@ -1,38 +1,12 @@
 "use client"
 
 import * as React from "react"
-import dynamic from "next/dynamic"
-import type { LegendProps } from "recharts"
+import * as RechartsPrimitive from "recharts"
 
 import { cn } from "@/lib/utils"
 
-type ChartTooltipProps = React.ComponentPropsWithoutRef<typeof import("recharts").Tooltip>
-type ChartLegendProps = React.ComponentPropsWithoutRef<typeof import("recharts").Legend>
-
-const ResponsiveContainer = dynamic(
-  () => import("recharts").then((module) => module.ResponsiveContainer),
-  { ssr: false }
-)
-const ChartTooltip = dynamic<ChartTooltipProps>(
-  () =>
-    import("recharts").then(({ Tooltip }) => {
-      function DynamicChartTooltip(props: ChartTooltipProps) {
-        return <Tooltip {...props} />
-      }
-      return DynamicChartTooltip
-    }),
-  { ssr: false }
-)
-const ChartLegend = dynamic<ChartLegendProps>(
-  () =>
-    import("recharts").then(({ Legend }) => {
-      function DynamicChartLegend(props: ChartLegendProps) {
-        return <Legend {...props} />
-      }
-      return DynamicChartLegend
-    }),
-  { ssr: false }
-)
+const ChartTooltip = RechartsPrimitive.Tooltip
+const ChartLegend = RechartsPrimitive.Legend
 
 // Format: { THEME_NAME: CSS_SELECTOR }
 const THEMES = { light: "", dark: ".dark" } as const
@@ -81,9 +55,9 @@ const ChartContainer = React.forwardRef<
         {...props}
       >
         <ChartStyle id={chartId} config={config} />
-        <ResponsiveContainer>
+        <RechartsPrimitive.ResponsiveContainer>
           {children}
-        </ResponsiveContainer>
+        </RechartsPrimitive.ResponsiveContainer>
       </div>
     </ChartContext.Provider>
   )
@@ -260,7 +234,7 @@ const ChartTooltipContent = React.forwardRef<
                           {itemConfig?.label || item.name}
                         </span>
                       </div>
-                      {item.value && (
+                      {item.value !== undefined && item.value !== null && (
                         <span className="font-mono font-medium tabular-nums text-foreground">
                           {item.value.toLocaleString()}
                         </span>
@@ -282,7 +256,7 @@ ChartTooltipContent.displayName = "ChartTooltip"
 const ChartLegendContent = React.forwardRef<
   HTMLDivElement,
   React.ComponentProps<"div"> &
-    Pick<LegendProps, "payload" | "verticalAlign"> & {
+    Pick<RechartsPrimitive.LegendProps, "payload" | "verticalAlign"> & {
       hideIcon?: boolean
       nameKey?: string
     }

@@ -175,7 +175,7 @@ export const ParticipantTable = React.memo(({
   }
 
   return (
-    <div className="rounded-lg border shadow-sm overflow-x-auto bg-card">
+    <div className="animate-content-fade rounded-lg border shadow-sm overflow-x-auto bg-card">
       <Table>
         <TableHeader className="bg-muted/50">
           <TableRow>
@@ -187,7 +187,7 @@ export const ParticipantTable = React.memo(({
                 disabled={sortedParticipants.length === 0}
               />
             </RosterHeadCell>
-            <RosterHeadCell visible={visibleColumns.avatar} className="pl-2 pr-2 md:pl-6 w-[60px] md:w-[70px]">
+            <RosterHeadCell visible={visibleColumns.avatar} className="whitespace-nowrap pl-2 pr-2 md:pl-6 w-[76px] md:w-[88px]">
               Avatar
             </RosterHeadCell>
             <SortableColumnHeader
@@ -235,7 +235,7 @@ export const ParticipantTable = React.memo(({
               sortOrder={sortOrder}
               onSort={() => handleSort('status')}
             />
-            <RosterHeadCell visible={visibleColumns.actions} className="text-right w-[80px] pr-4 md:pr-6">
+            <RosterHeadCell visible={visibleColumns.actions} className="whitespace-nowrap text-right w-[96px] pr-4 md:pr-6">
               Actions
             </RosterHeadCell>
           </TableRow>

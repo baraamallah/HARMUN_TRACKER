@@ -4,7 +4,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { Loader2 } from 'lucide-react';
 import { redirect, usePathname } from 'next/navigation';
-import { TopNavbar } from './TopNavbar';
+import { AppSidebarShell } from './AppSidebarShell';
 import { Footer } from './Footer';
 import { useAuth } from '@/hooks/use-auth';
 import { supabaseConfigured } from '@/lib/supabase';
@@ -81,23 +81,16 @@ export function AppLayoutClientShell({ children }: { children: React.ReactNode }
   const accessRequired = !loggedInUser || userAppRole === 'user';
 
   return (
-    <div className="app-frame">
-      <a className="skip-link" href="#main-content">Skip to main content</a>
-      <TopNavbar />
-      <div className="app-body flex min-w-0 flex-col">
-        <main id="main-content" tabIndex={-1} className="app-workspace flex-1 outline-none">
-          {accessRequired ? (
-            <WorkspaceAccessRequired
-              hasAccount={Boolean(loggedInUser)}
-              authError={authError}
-              onRetry={refreshAuth}
-            />
-          ) : (
-            children
-          )}
-        </main>
-        {!accessRequired && <Footer />}
-      </div>
-    </div>
+    <AppSidebarShell footer={!accessRequired ? <Footer /> : undefined}>
+      {accessRequired ? (
+        <WorkspaceAccessRequired
+          hasAccount={Boolean(loggedInUser)}
+          authError={authError}
+          onRetry={refreshAuth}
+        />
+      ) : (
+        children
+      )}
+    </AppSidebarShell>
   );
 }

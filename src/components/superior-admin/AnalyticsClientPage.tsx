@@ -1,8 +1,17 @@
 'use client';
 
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import { LiveStatus, MetricGrid, PageHeader } from '@/components/dashboard/Workspace';
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/use-auth';
 import { useParticipantRoster, useStaffRoster } from '@/hooks/use-live-collection';
+import {
+  AttendanceDonutChart,
+  CommitteeAttendanceBarChart,
+  ConferenceReadinessRadialChart,
+  StaffTeamHorizontalBarChart,
+} from './AnalyticsCharts';
 import { AnalyticsDistributionCard } from './AnalyticsDistributionCard';
 import {
   buildAnalyticsMetrics,
@@ -36,35 +45,43 @@ function AnalyticsDashboard() {
         <LiveStatus state={state} updatedAt={updatedAt} onRetry={handleRetry} />
       </PageHeader>
       {errorMessage && (
-        <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
-          {errorMessage}
-        </p>
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" />
+          <AlertTitle>Unable to sync live analytics</AlertTitle>
+          <AlertDescription>{errorMessage}</AlertDescription>
+          <AlertAction>
+            <Button variant="outline" size="sm" onClick={handleRetry}>
+              <RefreshCw aria-hidden="true" />
+              <span>Retry</span>
+            </Button>
+          </AlertAction>
+        </Alert>
       )}
       <MetricGrid loading={loading} items={metrics} />
+
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <AttendanceDonutChart participants={participants.items} loading={participants.loading} />
+        <ConferenceReadinessRadialChart
+          participants={participants.items}
+          staff={staff.items}
+          loading={loading}
+        />
+        <CommitteeAttendanceBarChart participants={participants.items} loading={participants.loading} />
+        <StaffTeamHorizontalBarChart staff={staff.items} loading={staff.loading} />
+      </div>
+
       <div className="grid items-start gap-6 xl:grid-cols-2">
         <AnalyticsDistributionCard
-          title="Participant attendance"
-          description="Current status across all delegates."
-          values={participants.items.map((participant) => participant.status)}
-          loading={participants.loading}
-        />
-        <AnalyticsDistributionCard
-          title="Staff availability"
-          description="Current status across the conference team."
+          title="Staff availability breakdown"
+          description="Detailed status counts across the conference team."
           values={staff.items.map((member) => member.status)}
           loading={staff.loading}
         />
         <AnalyticsDistributionCard
-          title="Participants by committee"
-          description="Delegate distribution across committees."
-          values={participants.items.map((participant) => participant.committee)}
+          title="Participants by school"
+          description="Delegate distribution across represented schools."
+          values={participants.items.map((participant) => participant.school)}
           loading={participants.loading}
-        />
-        <AnalyticsDistributionCard
-          title="Staff by team"
-          description="Team sizes across the conference."
-          values={staff.items.map((member) => member.team ?? '')}
-          loading={staff.loading}
         />
       </div>
     </div>

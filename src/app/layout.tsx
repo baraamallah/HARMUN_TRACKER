@@ -36,11 +36,9 @@ export default function RootLayout({
       <body className={`${GeistSans.variable} ${GeistMono.variable} antialiased`} suppressHydrationWarning>
         <ThemeProvider
           attribute="class"
-          defaultTheme="system"
+          defaultTheme="light"
           enableSystem
-          themes={['light', 'dark', 'navy-blue', 'magenta', 'navy-green']}
-          enableColorScheme={false}
-          disableTransitionOnChange
+          themes={['light', 'dark']}
         >
           <AuthProvider>
             <TooltipProvider>

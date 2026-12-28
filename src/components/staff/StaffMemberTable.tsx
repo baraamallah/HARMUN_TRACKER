@@ -172,7 +172,7 @@ export function StaffMemberTable({
   }
 
   return (
-    <div className="rounded-lg border shadow-sm overflow-x-auto bg-card">
+    <div className="animate-content-fade rounded-lg border shadow-sm overflow-x-auto bg-card">
       <Table>
         <TableHeader className="bg-muted/50">
           <TableRow>
@@ -184,7 +184,7 @@ export function StaffMemberTable({
                 disabled={sortedStaffMembers.length === 0}
               />
             </RosterHeadCell>
-            <RosterHeadCell visible={visibleColumns.avatar} className="pl-2 pr-2 md:pl-6 w-[60px] md:w-[70px]">
+            <RosterHeadCell visible={visibleColumns.avatar} className="whitespace-nowrap pl-2 pr-2 md:pl-6 w-[76px] md:w-[88px]">
               Avatar
             </RosterHeadCell>
             <SortableColumnHeader

@@ -63,7 +63,7 @@ export function RosterAvatarUrlField({
 
   return (
     <div className="space-y-2 rounded-md border p-4">
-      <FormLabel>Avatar</FormLabel>
+      <p className="text-sm font-medium leading-none">Avatar</p>
       <div className="flex items-center gap-4">
         <Avatar className="h-20 w-20 border">
           <AvatarImage

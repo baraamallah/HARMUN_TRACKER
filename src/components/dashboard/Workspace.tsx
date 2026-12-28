@@ -54,11 +54,18 @@ export function LiveStatus({ state, updatedAt, onRetry }: { state: SyncState; up
         className={cn(
           'inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-medium',
           isLive
-            ? 'border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-200'
+            ? 'border-emerald-500/30 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-200'
             : 'border-border bg-muted text-muted-foreground',
         )}
       >
-        <Icon className={cn('h-3.5 w-3.5', isConnecting && 'animate-spin')} aria-hidden="true" />
+        {isLive ? (
+          <span className="relative flex size-2 shrink-0" aria-hidden="true">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+            <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+          </span>
+        ) : (
+          <Icon className={cn('h-3.5 w-3.5', isConnecting && 'animate-spin')} aria-hidden="true" />
+        )}
         {label}
       </span>
       {updatedAt && (

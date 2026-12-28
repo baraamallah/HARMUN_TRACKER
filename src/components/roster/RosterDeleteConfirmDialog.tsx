@@ -2,7 +2,6 @@
 
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -10,6 +9,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { HoldToConfirmButton } from '@/components/ui/hold-to-confirm-button';
 import { Loader2 } from 'lucide-react';
 
 interface RosterDeleteConfirmDialogProps {
@@ -40,19 +40,19 @@ export function RosterDeleteConfirmDialog({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={onConfirm}
+          <HoldToConfirmButton
+            onConfirm={onConfirm}
             disabled={isDeleting}
-            className="bg-destructive hover:bg-destructive/90"
+            holdingLabel="Keep holding to delete…"
           >
             {isDeleting ? (
               <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Deleting...
+                <Loader2 className="h-4 w-4 animate-spin" /> Deleting...
               </>
             ) : (
-              confirmLabel
+              `Hold: ${confirmLabel}`
             )}
-          </AlertDialogAction>
+          </HoldToConfirmButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

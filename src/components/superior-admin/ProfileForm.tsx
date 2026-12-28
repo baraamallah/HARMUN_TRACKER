@@ -1,6 +1,6 @@
 'use client';
 
-import { useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import * as z from 'zod';
@@ -29,7 +29,12 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import {
+  UnsavedChangesDialog,
+  shouldSkipUnsavedWarning,
+} from '@/components/ui/unsaved-changes-dialog';
 import { useToast } from '@/hooks/use-toast';
+import { triggerCompletionParticles } from '@/lib/micro-interactions';
 
 type ProfileFormData = z.infer<typeof profileFormSchema>;
 
@@ -44,6 +49,7 @@ interface ProfileFormBodyProps {
   adminUser: AdminManagedUser;
   onOpenChange: (isOpen: boolean) => void;
   onFormSubmitSuccess?: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }
 
 function getPreviewUrl(rawUrl: string | undefined): string | null {
@@ -51,7 +57,7 @@ function getPreviewUrl(rawUrl: string | undefined): string | null {
   return trimmed && /^https?:\/\//i.test(trimmed) ? getGoogleDriveImageSrc(trimmed) : null;
 }
 
-function ProfileFormBody({ adminUser, onOpenChange, onFormSubmitSuccess }: ProfileFormBodyProps) {
+function ProfileFormBody({ adminUser, onOpenChange, onFormSubmitSuccess, onDirtyChange }: ProfileFormBodyProps) {
   const { toast } = useToast();
   const [isPending, startTransition] = useTransition();
 
@@ -63,6 +69,10 @@ function ProfileFormBody({ adminUser, onOpenChange, onFormSubmitSuccess }: Profi
     },
   });
 
+  useEffect(() => {
+    onDirtyChange(form.formState.isDirty);
+  }, [form.formState.isDirty, onDirtyChange]);
+
   const imagePreview = getPreviewUrl(form.watch('imageUrl'));
   const nameForFallback = form.watch('displayName') || adminUser.displayName || 'A';
   const fallbackAvatarText = nameForFallback.substring(0, 2).toUpperCase();
@@ -71,7 +81,8 @@ function ProfileFormBody({ adminUser, onOpenChange, onFormSubmitSuccess }: Profi
     startTransition(async () => {
       try {
         await updateAccountProfile(adminUser.id, data.displayName.trim(), data.imageUrl?.trim() || '');
-        toast({ title: 'Profile Updated', description: 'Your profile has been updated successfully.' });
+        triggerCompletionParticles();
+        toast({ title: 'Profile Updated', description: 'Your profile has been updated successfully.', variant: 'success' });
         onFormSubmitSuccess?.();
         onOpenChange(false);
       } catch (error: unknown) {
@@ -90,7 +101,7 @@ function ProfileFormBody({ adminUser, onOpenChange, onFormSubmitSuccess }: Profi
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6 py-4">
         <div className="space-y-2 rounded-md border p-4">
-          <FormLabel>Avatar</FormLabel>
+          <p className="text-sm font-medium leading-none">Avatar</p>
           <div className="flex items-center gap-4">
             <Avatar className="h-20 w-20 border">
               <AvatarImage src={imagePreview || undefined} alt="Avatar Preview" />
@@ -152,30 +163,58 @@ function ProfileFormBody({ adminUser, onOpenChange, onFormSubmitSuccess }: Profi
 
 export function ProfileForm({ isOpen, onOpenChange, adminUser, onFormSubmitSuccess }: ProfileFormProps) {
   const formKey = `${adminUser.id}:${adminUser.displayName ?? ''}:${adminUser.imageUrl ?? ''}`;
+  const [isDirty, setIsDirty] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen && isDirty && !shouldSkipUnsavedWarning('harmun:skip-unsaved-warning')) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    setIsDirty(false);
+    onOpenChange(nextOpen);
+  }
+
+  function handleDiscard() {
+    setIsDirty(false);
+    setConfirmDiscardOpen(false);
+    onOpenChange(false);
+  }
 
   return (
-    <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Edit Your Profile</DialogTitle>
-          <DialogDescription>
-            Update your display name and avatar. Click save when you&apos;re done.
-          </DialogDescription>
-          <p className="text-sm text-muted-foreground">
-            Your display name and avatar identify your account in the workspace. These profile details are optional. See the{' '}
-            <a className="text-primary underline underline-offset-4" href="/privacy" target="_blank" rel="noopener noreferrer">
-              privacy notice (opens in a new tab)
-            </a>
-            .
-          </p>
-        </DialogHeader>
-        <ProfileFormBody
-          key={formKey}
-          adminUser={adminUser}
-          onOpenChange={onOpenChange}
-          onFormSubmitSuccess={onFormSubmitSuccess}
-        />
-      </DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={isOpen} onOpenChange={handleOpenChange}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Edit Your Profile</DialogTitle>
+            <DialogDescription>
+              Update your display name and avatar. Click save when you&apos;re done.
+            </DialogDescription>
+            <p className="text-sm text-muted-foreground">
+              Your display name and avatar identify your account in the workspace. These profile details are optional. See the{' '}
+              <a className="text-primary underline underline-offset-4" href="/privacy" target="_blank" rel="noopener noreferrer">
+                privacy notice (opens in a new tab)
+              </a>
+              .
+            </p>
+          </DialogHeader>
+          <ProfileFormBody
+            key={formKey}
+            adminUser={adminUser}
+            onOpenChange={handleOpenChange}
+            onFormSubmitSuccess={() => {
+              setIsDirty(false);
+              onFormSubmitSuccess?.();
+            }}
+            onDirtyChange={setIsDirty}
+          />
+        </DialogContent>
+      </Dialog>
+      <UnsavedChangesDialog
+        open={confirmDiscardOpen}
+        onOpenChange={setConfirmDiscardOpen}
+        onDiscard={handleDiscard}
+      />
+    </>
   );
 }

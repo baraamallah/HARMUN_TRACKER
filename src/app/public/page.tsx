@@ -1,11 +1,14 @@
 'use client';
 
 import { useCallback, useMemo, useState } from 'react';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import { LiveStatus, Pagination } from '@/components/dashboard/Workspace';
 import { PublicLayout } from '@/components/layout/PublicLayout';
 import { PublicAttendanceTable } from '@/components/public/PublicAttendanceTable';
 import { PublicFiltersSection } from '@/components/public/PublicFiltersSection';
 import { PublicTotalsSection, PublicUnavailableNotice } from '@/components/public/PublicSummarySection';
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import {
   countDirectoryAttendance,
   derivePublicViewFlags,
@@ -78,9 +81,17 @@ export default function PublicDashboardPage() {
           {view.showLiveStatus && <LiveStatus state={live.state} updatedAt={live.updatedAt} onRetry={live.refresh} />}
         </div>
         {view.showError && (
-          <p role="alert" className="rounded-md border border-destructive/30 p-4 text-sm text-destructive">
-            {live.error}
-          </p>
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" />
+            <AlertTitle>Unable to load attendance</AlertTitle>
+            <AlertDescription>{live.error}</AlertDescription>
+            <AlertAction>
+              <Button variant="outline" size="sm" onClick={live.refresh}>
+                <RefreshCw aria-hidden="true" />
+                <span>Retry</span>
+              </Button>
+            </AlertAction>
+          </Alert>
         )}
         {view.setupPending && <PublicUnavailableNotice onRetry={live.refresh} />}
         {view.showInitialLoading && (
